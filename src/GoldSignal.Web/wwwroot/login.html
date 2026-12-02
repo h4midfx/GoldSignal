@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="fa-AF" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ورود — سیگنال طلا</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css">
+  <link rel="stylesheet" href="style.css">
+  <style>
+    .login { max-width: 360px; margin: 12vh auto; }
+    .login input { width: 100%; margin: 10px 0; direction: ltr; }
+    .login .btn { width: 100%; }
+    .wrong { color: var(--sell); }
+  </style>
+</head>
+<body>
+  <form class="card login" method="post" action="/api/login">
+    <div class="brand"><span class="logo">Au</span><h1>سیگنال طلا</h1></div>
+    <p class="wrong" id="wrong" hidden>رمز اشتباه است</p>
+    <input type="password" name="password" placeholder="رمز / Password" autofocus required>
+    <button class="btn" type="submit">ورود</button>
+  </form>
+  <script>if (location.search.includes("wrong")) document.getElementById("wrong").hidden = false;</script>
+</body>
+</html>

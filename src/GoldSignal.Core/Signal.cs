@@ -1,0 +1,92 @@
+namespace GoldSignal.Core;
+
+public enum Side { Buy, Sell }
+public enum OrderType { Market, Limit }
+public enum SignalStatus { Pending, Active, Closed, Expired, Cancelled }
+
+public sealed class Signal
+{
+    public long Id { get; set; }
+    /// <summary>Identifies the setup (side + time of the structure break) so it is never sent twice.</summary>
+    public string SetupKey { get; set; } = "";
+    public DateTime CreatedUtc { get; set; }
+    /// <summary>Open time of the last candle the signal has seen. Tracking starts after it.</summary>
+    public DateTime LastCandleUtc { get; set; }
+    public Side Side { get; set; }
+    public OrderType OrderType { get; set; }
+    public double Entry { get; set; }
+    public double StopLoss { get; set; }
+    public double Tp1 { get; set; }
+    public double Tp2 { get; set; }
+    public double Tp3 { get; set; }
+    public double ZoneTop { get; set; }
+    public double ZoneBottom { get; set; }
+    public int Score { get; set; }
+    public List<string> Reasons { get; set; } = [];
+    public DateTime? ExpiresUtc { get; set; }
+    public bool IsDemo { get; set; }
+
+    public SignalStatus Status { get; set; }
+    /// <summary>How many take-profit levels were reached (0–3).</summary>
+    public int TpHit { get; set; }
+    /// <summary>Stop in use now: moves to entry after TP1 and to TP1 after TP2.</summary>
+    public double CurrentStop { get; set; }
+    public DateTime? FilledUtc { get; set; }
+    public DateTime? ClosedUtc { get; set; }
+    public string? CloseReason { get; set; }
+    /// <summary>Result in R (1R = the distance from entry to the first stop loss).</summary>
+    public double? ResultR { get; set; }
+
+    /// <summary>Journal: true = the trader took it, false = skipped, null = not answered (counted as taken).</summary>
+    public bool? Taken { get; set; }
+    /// <summary>Money at risk if the stop loss is hit, from the risk settings when the signal was made.</summary>
+    public double? RiskMoney { get; set; }
+    /// <summary>Suggested position size in lots for <see cref="RiskMoney"/>.</summary>
+    public double? Lots { get; set; }
+
+    public bool IsOpen => Status is SignalStatus.Pending or SignalStatus.Active;
+}
+
+public sealed class SignalSettings
+{
+    /// <summary>Signals scoring below this (0–100) are not sent.</summary>
+    public int MinScore { get; set; } = 80;
+    /// <summary>The M15 structure break must be at most this many candles old.</summary>
+    public int MaxBreakAgeCandles { get; set; } = 12;
+    /// <summary>A limit order not filled after this many M15 candles is cancelled.</summary>
+    public int LimitExpiryCandles { get; set; } = 8;
+    public double MaxRiskAtr { get; set; } = 3.0;
+    public double MinRiskAtr { get; set; } = 0.6;
+    public double SlBufferAtr { get; set; } = 0.15;
+    /// <summary>A limit is skipped when price is already more than this many R away from the entry.</summary>
+    public double MaxDistanceR { get; set; } = 3.0;
+    public int SwingStrength { get; set; } = 2;
+    /// <summary>Only take setups where liquidity was swept before the move.</summary>
+    public bool RequireSweep { get; set; }
+    /// <summary>Only send signals during the London and New York killzones.</summary>
+    public bool KillzoneOnly { get; set; } = true;
+    /// <summary>First take profit, in R.</summary>
+    public double Tp1R { get; set; } = 1.0;
+    /// <summary>Only take buys when H4 is bullish (sells when bearish), not just "not against".</summary>
+    public bool RequireH4 { get; set; }
+    /// <summary>Limit entry in the FVG: "Mid" (middle) or "Edge" (near side, fills more often, wider stop).</summary>
+    public string EntryMode { get; set; } = "Edge";
+    /// <summary>Backtest only: spread + commission in dollars per ounce, paid once per filled trade.</summary>
+    public double CostPerTrade { get; set; } = 0.35;
+    public int NewsBlackoutBeforeMinutes { get; set; } = 30;
+    public int NewsBlackoutAfterMinutes { get; set; } = 30;
+}
+
+public sealed record NewsEvent(DateTime TimeUtc, string Currency, string Title, string Impact, string? Forecast, string? Previous);
+
+public static class NewsFilter
+{
+    public static bool IsHighImpactUsd(NewsEvent e) => e.Currency == "USD" && e.Impact == "High";
+
+    /// <summary>The high-impact USD event that blocks trading right now, if any.</summary>
+    public static NewsEvent? ActiveBlackout(IEnumerable<NewsEvent> events, DateTime nowUtc, int beforeMinutes, int afterMinutes) =>
+        events.Where(IsHighImpactUsd)
+              .Where(e => nowUtc >= e.TimeUtc.AddMinutes(-beforeMinutes) && nowUtc <= e.TimeUtc.AddMinutes(afterMinutes))
+              .OrderBy(e => e.TimeUtc)
+              .FirstOrDefault();
+}

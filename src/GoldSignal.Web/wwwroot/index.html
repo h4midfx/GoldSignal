@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="fa-AF" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>سیگنال طلا — XAUUSD</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@v33.003/Vazirmatn-font-face.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://unpkg.com/lightweight-charts@4.2.0/dist/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="logo">Au</span>
+      <div>
+        <h1 data-i18n="title">سیگنال طلا</h1>
+        <small>XAUUSD · M15 · SMC</small>
+      </div>
+    </div>
+    <div class="top-right">
+      <div class="price-box">
+        <span class="ltr" id="price">—</span>
+        <small id="market-status"></small>
+      </div>
+      <select id="tz" aria-label="Time zone">
+        <option value="Europe/Berlin" data-i18n="tzBerlin">وقت آلمان</option>
+        <option value="Asia/Kabul" data-i18n="tzKabul">وقت کابل</option>
+      </select>
+      <button id="lang" class="btn ghost">English</button>
+    </div>
+  </header>
+
+  <div id="demo-banner" class="banner warn" hidden data-i18n="demoBanner"></div>
+  <div id="error-banner" class="banner error" hidden></div>
+  <div id="news-banner" class="banner news" hidden></div>
+
+  <nav class="tabs">
+    <button class="tab active" data-tab="signals" data-i18n="tabSignals">سیگنال‌ها</button>
+    <button class="tab" data-tab="chart" data-i18n="tabChart">چارت</button>
+    <button class="tab" data-tab="news" data-i18n="tabNews">اخبار</button>
+    <button class="tab" data-tab="sessions" data-i18n="tabSessions">اوقات بازار</button>
+    <button class="tab" data-tab="risk" data-i18n="tabRisk">ریسک</button>
+    <button class="tab" data-tab="backtest" data-i18n="tabBacktest">بک‌تست</button>
+    <button class="tab" data-tab="calc" data-i18n="tabCalc">محاسبهٔ لات</button>
+  </nav>
+
+  <main>
+    <!-- Signals -->
+    <section id="tab-signals" class="tab-page active">
+      <div class="grid two">
+        <div class="card">
+          <h2 data-i18n="analysisNow">تحلیل فعلی</h2>
+          <div class="trend-row">
+            <div><small>H4</small><b id="trend-h4">—</b></div>
+            <div><small>H1</small><b id="trend-h1">—</b></div>
+            <div><small>M15</small><b id="trend-m15">—</b></div>
+          </div>
+          <ul class="why">
+            <li><span data-i18n="buy">خرید</span>: <span id="why-buy">—</span></li>
+            <li><span data-i18n="sell">فروش</span>: <span id="why-sell">—</span></li>
+          </ul>
+          <p class="muted"><span data-i18n="nextCheck">بررسی بعدی</span>: <span class="ltr" id="countdown">—</span>
+            · <span data-i18n="lastRun">آخرین بررسی</span>: <span class="ltr" id="last-run">—</span></p>
+          <p class="muted" id="telegram-status"></p>
+        </div>
+        <div class="card">
+          <h2 data-i18n="stats">آمار</h2>
+          <div class="stats" id="stats"></div>
+          <p class="muted small" data-i18n="statsNote"></p>
+        </div>
+      </div>
+      <div id="signal-list" class="signal-list"></div>
+      <p class="disclaimer" data-i18n="disclaimer"></p>
+    </section>
+
+    <!-- Chart -->
+    <section id="tab-chart" class="tab-page">
+      <div class="card chart-card">
+        <div class="tf-bar" id="tf-bar">
+          <button class="tf" data-tf="M5">M5</button>
+          <button class="tf active" data-tf="M15">M15</button>
+          <button class="tf" data-tf="H1">H1</button>
+          <button class="tf" data-tf="H4">H4</button>
+          <button class="tf" data-tf="D1">D1</button>
+          <span class="muted small" id="chart-note"></span>
+        </div>
+        <div class="legend">
+          <span class="chip fvg-bull">FVG ↑</span>
+          <span class="chip fvg-bear">FVG ↓</span>
+          <span class="chip ob-bull">OB ↑</span>
+          <span class="chip ob-bear">OB ↓</span>
+          <span class="chip asia" data-i18n="asiaRange">رنج آسیا</span>
+        </div>
+        <div id="chart-wrap">
+          <div id="chart"></div>
+          <canvas id="zones"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- News -->
+    <section id="tab-news" class="tab-page">
+      <div class="card">
+        <h2 data-i18n="newsTitle">تقویم اقتصادی این هفته</h2>
+        <p class="muted" id="news-note"></p>
+        <label class="check"><input type="checkbox" id="news-high-only" checked> <span data-i18n="highOnly">فقط خبرهای مهم</span></label>
+        <div id="news-list"></div>
+      </div>
+    </section>
+
+    <!-- Sessions -->
+    <section id="tab-sessions" class="tab-page">
+      <div class="card">
+        <h2 data-i18n="sessionsTitle">سشن‌ها و کیل‌زون‌ها</h2>
+        <div class="clocks">
+          <div><small data-i18n="tzBerlin">وقت آلمان</small><b class="ltr" id="clock-berlin">—</b></div>
+          <div><small data-i18n="tzKabul">وقت کابل</small><b class="ltr" id="clock-kabul">—</b></div>
+          <div><small>New York</small><b class="ltr" id="clock-ny">—</b></div>
+        </div>
+        <div id="session-list"></div>
+        <p class="muted small" data-i18n="sessionsNote"></p>
+      </div>
+    </section>
+
+    <!-- Risk -->
+    <section id="tab-risk" class="tab-page">
+      <div class="grid two">
+        <div class="card">
+          <h2 data-i18n="riskStatus">وضعیت حساب</h2>
+          <div id="risk-status"></div>
+        </div>
+        <div class="card calc">
+          <h2 data-i18n="riskSettings">قوانین حساب پراپ</h2>
+          <div class="form">
+            <label><span data-i18n="balance">موجودی حساب ($)</span><input type="number" id="r-balance" step="100" min="100"></label>
+            <label><span data-i18n="riskPct">ریسک هر معامله (٪)</span><input type="number" id="r-risk" step="0.05" min="0.01"></label>
+            <label><span data-i18n="dailyPct">حد ضرر روزانه (٪)</span><input type="number" id="r-daily" step="0.5" min="0.1"></label>
+            <label><span data-i18n="maxPct">حد ضرر کل (٪)</span><input type="number" id="r-max" step="0.5" min="0.1"></label>
+            <label><span data-i18n="streak">باخت پشت سر هم در روز</span><input type="number" id="r-streak" step="1" min="1"></label>
+            <label><span data-i18n="contract">اندازهٔ قرارداد (اونس در ۱ لات)</span><input type="number" id="r-contract" step="1" min="1"></label>
+          </div>
+          <button class="btn" id="r-save" data-i18n="save">ذخیره</button>
+          <span class="small" id="r-msg"></span>
+          <p class="muted small" data-i18n="riskNote"></p>
+        </div>
+      </div>
+      <div class="card calc">
+        <h2 data-i18n="offsetTitle">قیمت بروکر شما</h2>
+        <p class="muted small" data-i18n="offsetNote"></p>
+        <div class="form">
+          <label><span data-i18n="appPrice">قیمت این برنامه</span><b class="ltr" id="o-price" style="font-size:20px;color:var(--gold)">—</b></label>
+          <label><span data-i18n="brokerPrice">قیمت در چارت بروکر</span><input type="number" id="o-broker" step="0.01"></label>
+          <label><span data-i18n="offsetLbl">اختلاف ($)</span><input type="number" id="o-value" step="0.01"></label>
+        </div>
+        <button class="btn ghost" id="o-calc" data-i18n="calcOffset">حساب کن</button>
+        <button class="btn" id="o-save" data-i18n="save">ذخیره</button>
+        <span class="small" id="o-msg"></span>
+      </div>
+    </section>
+
+    <!-- Backtest -->
+    <section id="tab-backtest" class="tab-page">
+      <div class="card">
+        <h2 data-i18n="backtestTitle">بک‌تست روی تاریخچهٔ واقعی طلا</h2>
+        <p class="muted small" data-i18n="backtestNote"></p>
+        <button class="btn" id="bt-run" data-i18n="backtestRun">اجرای بک‌تست</button>
+        <span class="small" id="bt-status"></span>
+        <div class="stats bt-stats" id="bt-stats"></div>
+      </div>
+      <div class="card chart-card" id="bt-chart-card" hidden>
+        <h2 data-i18n="equityCurve">منحنی نتیجه (R)</h2>
+        <div id="bt-chart" style="height:300px; direction:ltr"></div>
+      </div>
+      <div class="card" id="bt-months-card" hidden>
+        <h2 data-i18n="byMonth">ماه به ماه</h2>
+        <div id="bt-months"></div>
+      </div>
+    </section>
+
+    <!-- Lot calculator -->
+    <section id="tab-calc" class="tab-page">
+      <div class="card calc">
+        <h2 data-i18n="calcTitle">محاسبهٔ حجم معامله (لات)</h2>
+        <div class="form">
+          <label><span data-i18n="balance">موجودی حساب ($)</span><input type="number" id="c-balance" value="10000" min="0" step="100"></label>
+          <label><span data-i18n="riskPct">ریسک هر معامله (٪)</span><input type="number" id="c-risk" value="0.5" min="0.05" step="0.05"></label>
+          <label><span data-i18n="entry">ورود</span><input type="number" id="c-entry" step="0.01"></label>
+          <label><span data-i18n="sl">حد ضرر</span><input type="number" id="c-sl" step="0.01"></label>
+          <label><span data-i18n="contract">اندازهٔ قرارداد (اونس در ۱ لات)</span><input type="number" id="c-contract" value="100" min="1"></label>
+        </div>
+        <button class="btn" id="c-fill" data-i18n="fillFromSignal">پر کردن از آخرین سیگنال</button>
+        <div class="calc-result" id="c-result"></div>
+        <p class="muted small" data-i18n="calcNote"></p>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

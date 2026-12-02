@@ -1,0 +1,98 @@
+# GoldSignal: XAUUSD SMC signals (M15)
+
+A web app that checks gold (XAUUSD) every 15 minutes with Smart Money Concepts rules and sends
+limit or market signals with a stop loss and 3 take-profit levels. The app is in Dari and English, with a Telegram bot,
+market hours, an economic calendar with a news filter, and a lot-size calculator.
+
+> ⚠️ This is not financial advice. No system wins every trade. Run it on a demo account for several weeks
+> before you use it on a prop account.
+
+## How a signal is found
+
+On every closed 15-minute candle, for buys (sells use the same rules on the chart turned upside down):
+
+| Step | Rule | Points |
+|---|---|---|
+| H1 trend | Last H1 structure break is bullish (required) | 15 |
+| H4 trend | H4 bullish (+15). If H4 is bearish, no buy | 15 |
+| M15 break | Fresh BOS (+5) or CHoCH (+10), at most 12 candles old | 10 |
+| Liquidity sweep | The move started by taking the Asian low or a previous swing low | 20 |
+| FVG | Entry at the middle of an untouched fair value gap left by the move | 15 |
+| Order block | Fresh order block where the move started | 10 |
+| Discount | Entry is in the lower half of the move (premium for sells) | 10 |
+| Killzone | London (02–05 NY) or New York (07–10 NY) killzone | 5 |
+
+* A signal needs at least **80/100** points (`MinScore`), and only comes in the London and New York killzones (`KillzoneOnly`).
+* Limit entries sit at the near edge of the FVG (`EntryMode: Edge`); TP1 is at 1R (`Tp1R`).
+* **Market** order if the price is already inside the zone, otherwise **limit**. A limit order is cancelled after 2 hours,
+  or if the price reaches TP1 before the entry is filled.
+* **SL**: below the swept low, plus a small buffer. Setups whose stop is wider than 3× ATR are skipped.
+* **TP1** = 1.5R (close 50%, move SL to entry), **TP2** = next untouched swing high, between 2R and 4R
+  (close 30%, move SL to TP1), **TP3** = at least 4R (close 20%).
+* Only **one open signal at a time**.
+* **News filter**: no new signals from 30 minutes before to 30 minutes after high-impact USD news (NFP, CPI, FOMC…),
+  and limit orders that have not been filled are cancelled.
+* H1 and H4 candles are built from the M15 candles, so only one price request is made every 15 minutes.
+
+## Run it
+
+You need the .NET 10 SDK.
+
+```powershell
+dotnet run --project src/GoldSignal.Web
+```
+
+Open the address it prints (for example http://localhost:5155). Without settings it runs in **DEMO mode**
+with made-up prices. These are only for trying the app; never trade them.
+
+## Real prices and Telegram
+
+1. Get a free API key at https://twelvedata.com (the free plan allows 800 requests a day; the app uses about 100).
+2. Create a Telegram bot with **@BotFather** and copy the token. Send your bot a message, then open
+   `https://api.telegram.org/bot<TOKEN>/getUpdates` to find your `chat.id`.
+3. Copy `src/GoldSignal.Web/appsettings.Local.example.json` to `appsettings.Local.json` in the same folder and fill in
+   your values. Git ignores this file, so your keys stay private.
+
+The Twelve Data price can differ a little from your prop firm's price. Always check the levels on your own chart.
+
+## Settings (`appsettings.json` → `GoldSignal:Signals`)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `MinScore` | 80 | Minimum score to send a signal |
+| `KillzoneOnly` | true | Only London / New York killzones |
+| `EntryMode` | Edge | Limit entry at the FVG edge ("Mid" = middle) |
+| `Tp1R` | 1.0 | First take profit in R |
+| `RequireSweep` / `RequireH4` | false / false | Extra filters |
+| `CostPerTrade` | 0.35 | Backtest only: spread + commission, $ per ounce |
+| `MaxBreakAgeCandles` | 12 | How old (in M15 candles) the structure break may be |
+| `LimitExpiryCandles` | 8 | Cancel an unfilled limit after this many candles |
+| `MaxRiskAtr` / `MinRiskAtr` | 3.0 / 0.6 | Allowed stop distance, in ATR(14) |
+| `NewsBlackoutBeforeMinutes` / `AfterMinutes` | 30 / 30 | News pause window |
+
+## Project layout
+
+* `src/GoldSignal.Core`: SMC detection (swings, BOS/CHoCH, FVG, order blocks, sweeps), signal engine, trade tracker, market hours.
+* `src/GoldSignal.Web`: background worker, Twelve Data and demo prices, Forex Factory calendar, Telegram, SQLite store, API and the web page (`wwwroot`).
+* `tests/GoldSignal.Tests`: unit tests and a replay test that runs the engine candle by candle.
+
+## Backtest results (honest)
+
+Over 14 months of real 15-minute data (Sep 2025 – Dec 2026), after $0.35/oz costs, the current settings made
+47 trades: 66% won, +15.3R, biggest drop 4.1R. **But** a walk-forward test (choose settings on the past,
+trade the next months) lost 8.2R, so the strategy does **not** have a proven edge yet. Forward-test on a demo
+account before using it on a prop account.
+
+## Step 2 and 3 features
+
+* **Prop risk manager** (`/risk`, Risk page): account size, risk per trade, daily loss limit, max loss,
+  losses in a row. No new signal when one more losing trade would break a limit. Each signal shows the lot size.
+* **Journal**: "took it / skipped it" buttons under every signal (Telegram and web). Skipped signals don't count.
+* **Backtest** (`/backtest run`, Backtest page): about 7 months of real 15-minute history, replayed candle by candle.
+* **Daily report** at 22:00 (bot time zone), Monday to Friday, or `/report` any time.
+* **Chart timeframes** M5, M15, H1, H4, D1 with SMC drawings, plus past signals and their results.
+* **Broker price offset** (`/offset broker 3667.20`, Risk page): shifts all prices to match FTMO / FundedNext charts.
+* **Web password** (`GoldSignal:WebPassword`): required before running the app on a server. See `docs/DEPLOY.md`.
+* **Strategy options** for tuning: `RequireSweep`, `KillzoneOnly`, `Tp1R` (in `GoldSignal:Signals`).
+  `tests/GoldSignal.Tests/TuningRun.cs` compares settings on the first 60% of the history and checks them on the last 40%
+  (run with the environment variable `GS_HISTORY` pointing at `data/history-m15.json`).
