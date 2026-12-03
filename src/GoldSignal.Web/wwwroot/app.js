@@ -38,7 +38,7 @@ const T = {
     demoBanner: "🧪 حالت دمو: قیمت‌ها ساختگی هستند. با این سیگنال‌ها معامله نکنید. برای قیمت واقعی، کلید Twelve Data را تنظیم کنید.",
     tabSales: "💎 فروش", salesTitle: "فروش سیگنال", salesSettings: "تنظیمات", salesEnabled: "فروش روشن (خاموش = همه رایگان)",
     salesTrial: "سیگنال آزمایشی رایگان برای کاربر جدید", salesWallet: "آدرس کیف پول USDT (خالی = بدون کریپتو)", salesNetwork: "شبکه",
-    salesSupport: "پشتیبانی (@name)", salesPackages: "بسته‌ها", salesAddPack: "+ بسته", salesGive: "هدیه / دسترسی رایگان",
+    salesSupport: "پشتیبانی (@name)", salesReferral: "جایزهٔ دعوت (سیگنال برای هر دوستی که خرید کند)", salesPackages: "بسته‌ها", salesAddPack: "+ بسته", salesGive: "هدیه / دسترسی رایگان",
     salesWho: "کاربر (@username یا شمارهٔ چت)", salesWhat: "چه چیزی (10 = سیگنال، 30d = روز VIP، unlimited)", salesGiveBtn: "🎁 بده",
     salesTakeBtn: "پس بگیر", salesPayments: "پرداخت‌ها", salesUsers: "کاربران",
     salesNote: "هر کسی که ربات را در تلگرام /start کند، سیگنال آزمایشی می‌گیرد و بعد می‌تواند با Stars یا USDT بخرد. پرداخت‌های کریپتو را بعد از چک کردن کیف پول تأیید کنید.",
@@ -127,7 +127,7 @@ const T = {
     demoBanner: "🧪 DEMO MODE: prices are made up. Do not trade these signals. Set a Twelve Data key for real prices.",
     tabSales: "💎 Sales", salesTitle: "Selling signals", salesSettings: "Settings", salesEnabled: "Selling on (off = everything free)",
     salesTrial: "Free test signals for new users", salesWallet: "USDT wallet address (empty = no crypto)", salesNetwork: "Network",
-    salesSupport: "Support (@name)", salesPackages: "Packages", salesAddPack: "+ Package", salesGive: "Gift / free access",
+    salesSupport: "Support (@name)", salesReferral: "Invite reward (signals per invited friend who buys)", salesPackages: "Packages", salesAddPack: "+ Package", salesGive: "Gift / free access",
     salesWho: "User (@username or chat ID)", salesWhat: "What (10 = signals, 30d = VIP days, unlimited)", salesGiveBtn: "🎁 Give",
     salesTakeBtn: "Take back", salesPayments: "Payments", salesUsers: "Users",
     salesNote: "Anyone who sends /start to the bot in Telegram gets test signals and can then buy with Stars or USDT. Approve crypto payments after checking your wallet.",
@@ -763,7 +763,7 @@ async function loadSales() {
   $("sales-stats").innerHTML = cell(t("sUsers"), d.users) + cell(t("sActive"), d.active) + cell(t("sVip"), d.vip) +
     cell(t("sWithCredits"), d.withCredits) + cell(t("sStars"), "⭐ " + d.stars) + cell(t("sUsd"), d.usd.toFixed(2));
   $("s-enabled").checked = st.enabled; $("s-trial").value = st.trialSignals; $("s-wallet").value = st.cryptoWallet;
-  $("s-network").value = st.cryptoNetwork; $("s-support").value = st.supportContact;
+  $("s-network").value = st.cryptoNetwork; $("s-support").value = st.supportContact; $("s-referral").value = st.referralBonus;
   renderPackages(st.packages);
   $("s-payments").innerHTML = !d.payments.length ? `<p class="muted small">—</p>` : `<table class="tbl"><tr><th>#</th><th></th><th></th><th></th><th></th><th></th><th></th></tr>` +
     d.payments.map((p) => `<tr><td class="ltr">${esc(p.id)}</td><td>${esc(p.user || String(p.chatId))}</td><td>${esc(p.method)} · ${esc(p.packageId)}</td>
@@ -791,7 +791,7 @@ function readPackages() {
 }
 $("s-addpack").onclick = () => renderPackages([...readPackages(), { id: "new", title: "", signals: 10, days: 0, stars: 250, cryptoUsd: 10 }]);
 $("s-save").onclick = async () => {
-  const body = { enabled: $("s-enabled").checked, trialSignals: +$("s-trial").value || 0, cryptoWallet: $("s-wallet").value.trim(),
+  const body = { ...salesData.settings, referralBonus: +$("s-referral").value || 0, enabled: $("s-enabled").checked, trialSignals: +$("s-trial").value || 0, cryptoWallet: $("s-wallet").value.trim(),
     cryptoNetwork: $("s-network").value.trim(), supportContact: $("s-support").value.trim(), packages: readPackages() };
   const r = await fetch("/api/sales/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const j = await r.json();

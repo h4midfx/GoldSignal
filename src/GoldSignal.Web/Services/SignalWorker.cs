@@ -63,6 +63,7 @@ public sealed class SignalWorker(
             if (uptime.StartupMessage(now) is { } offline) await telegram.SendTextAsync(offline, ct);
             uptime.Beat(now);
             uptime.DailyBackup(now);
+            await subscribers.SendRemindersAsync(now, ct);
             var events = await news.GetEventsAsync(ct);
             var candles = await provider.GetM15Async(1500, ct);
             await CheckHealthAsync(now, IsStale(candles, now) ? "STALE" : null, ct);

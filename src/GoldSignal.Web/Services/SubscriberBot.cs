@@ -26,13 +26,16 @@ public sealed class SubscriberBot(
     private const string BtnLast = "📈 آخرین سیگنال";
     private const string BtnRecord = "📊 نتیجهٔ واقعی ربات";
     private const string BtnHelp = "❓ راهنما";
+    private const string BtnInvite = "🎁 دعوت دوستان";
+    private const string BtnHistory = "📜 تاریخچهٔ سیگنال‌ها";
 
     private static readonly string Keyboard = JsonSerializer.Serialize(new
     {
         keyboard = new[]
         {
             new[] { new { text = BtnBuy }, new { text = BtnMe } },
-            new[] { new { text = BtnLast }, new { text = BtnRecord } },
+            new[] { new { text = BtnLast }, new { text = BtnHistory } },
+            new[] { new { text = BtnInvite }, new { text = BtnRecord } },
             new[] { new { text = BtnHelp } },
         },
         resize_keyboard = true,
@@ -66,12 +69,14 @@ public sealed class SubscriberBot(
             await OnStarsPaidAsync(chatId, paid, ct);
             return;
         }
+        var text = Str(msg, "text").Trim();
         if (isNew)
         {
-            await tg.SendToAsync(AdminId, $"👋 کاربر جدید: {Html(sub.Display)} (<code>{chatId}</code>) — {sub.Credits} سیگنال آزمایشی گرفت.", ct);
+            var inviter = await LinkReferralAsync(chatId, sub, text, ct);
+            await tg.SendToAsync(AdminId, $"👋 کاربر جدید: {Html(sub.Display)} (<code>{chatId}</code>) — {sub.Credits} سیگنال آزمایشی گرفت." +
+                                          (inviter is null ? "" : $"\nدعوت‌شده توسط {Html(inviter.Display)}"), ct);
         }
 
-        var text = Str(msg, "text").Trim();
         string? waiting;
         lock (_lock) _awaitingTx.Remove(chatId, out waiting);
         if (waiting is not null && !text.StartsWith('/') && text.Length >= 10)
@@ -90,6 +95,9 @@ public sealed class SubscriberBot(
             ("/score", _) or (_, BtnRecord) => reports.ScoreText() + "\n\n" + Disclaimer,
             ("/paysupport", _) => PaySupport(),
             ("/tx", _) => TxCommand(chatId, text),
+            ("/invite", _) or (_, BtnInvite) => await InviteAsync(sub, ct),
+            ("/history", _) or (_, BtnHistory) => History(),
+            ("/promo", _) => Promo(chatId, text),
             _ => Help(),
         };
         if (reply is null) await SendShopAsync(chatId, ct);
@@ -104,7 +112,9 @@ public sealed class SubscriberBot(
         if (!sales.Enabled) sb.AppendLine("🎁 فعلاً همهٔ سیگنال‌ها رایگان است.");
         else if (isNew && s.Credits > 0) sb.AppendLine($"🎁 <b>{s.Credits} سیگنال آزمایشی رایگان</b> برای شما فعال شد.");
         else sb.AppendLine(AccessLine(s));
-        sb.AppendLine("\n💎 خرید سیگنال بیشتر: /buy\n📊 نتیجهٔ واقعی ربات تا امروز: /score\n");
+        sb.AppendLine("\n💎 خرید سیگنال بیشتر: /buy\n📊 نتیجهٔ واقعی ربات تا امروز: /score\n📜 همهٔ سیگنال‌های قبلی: /history");
+        if (sales.ReferralBonus > 0) sb.AppendLine($"🎁 دوستان را دعوت کنید و برای هر خرید آن‌ها {sales.ReferralBonus} سیگنال رایگان بگیرید: /invite");
+        sb.AppendLine();
         sb.Append(Disclaimer);
         return sb.ToString();
     }
@@ -115,6 +125,9 @@ public sealed class SubscriberBot(
         "👤 /me — سیگنال‌های باقی‌مانده و اشتراک شما\n" +
         "📈 /signal — آخرین سیگنالی که گرفتید\n" +
         "📊 /score — نتیجهٔ واقعی ربات\n" +
+        "📜 /history — همهٔ سیگنال‌ها و نتیجه‌شان (برد و باخت)\n" +
+        "🎁 /invite — دعوت دوستان و سیگنال رایگان\n" +
+        "🏷 /promo کد — استفاده از کد تخفیف\n" +
         "🆘 /paysupport — کمک برای پرداخت\n\n" +
         "سیگنال‌ها خودکار برایتان فرستاده می‌شوند.\n\n" + Disclaimer;
 
@@ -153,6 +166,127 @@ public sealed class SubscriberBot(
         return "🆘 <b>کمک برای پرداخت</b>\n" +
                (c.Length > 0 ? $"برای هر سوال یا بازپرداخت به {Html(c)} پیام بدهید." : "برای هر سوال یا بازپرداخت همین‌جا بنویسید؛ مدیر جواب می‌دهد.") +
                "\nپرداخت با Stars در صورت مشکل قابل بازپرداخت است.";
+    }
+
+    // ---------------------------------------------------------------- growth: invites, promo codes, history, reminders
+
+    private string? _botUsername;
+
+    /// <summary>The bot's @username (asked from Telegram once), for invite links.</summary>
+    private async Task<string?> BotUsernameAsync(CancellationToken ct)
+    {
+        if (_botUsername is not null) return _botUsername;
+        var me = await tg.CallAsync("getMe", new { }, ct);
+        if (me is { } m && m.TryGetProperty("username", out var u)) _botUsername = u.GetString();
+        return _botUsername;
+    }
+
+    public static string InviteLink(string botUsername, long chatId) => $"https://t.me/{botUsername}?start=ref_{chatId}";
+
+    /// <summary>Reads the inviter from "/start ref_123" for a brand-new user. Returns the inviter, or null.</summary>
+    private async Task<Subscriber?> LinkReferralAsync(long chatId, Subscriber sub, string text, CancellationToken ct)
+    {
+        var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2 || !parts[0].StartsWith("/start") || !parts[1].StartsWith("ref_")
+            || !long.TryParse(parts[1][4..], out var inviterId) || inviterId == chatId) return null;
+        if (subs.Change(inviterId, s => s.Referrals++) is not { } inviter) return null;
+        subs.Change(chatId, s => s.ReferredBy = inviterId);
+        var bonus = subs.Sales.ReferralBonus;
+        await tg.SendToAsync(inviterId, $"🎉 {Html(sub.Display)} با لینک شما عضو شد." +
+                                        (bonus > 0 ? $" وقتی اولین خریدش را انجام دهد، {bonus} سیگنال رایگان می‌گیرید." : ""), ct, Keyboard);
+        return inviter;
+    }
+
+    private async Task<string> InviteAsync(Subscriber s, CancellationToken ct)
+    {
+        var bonus = subs.Sales.ReferralBonus;
+        var name = await BotUsernameAsync(ct);
+        if (name is null) return "❌ لینک دعوت ساخته نشد؛ کمی بعد دوباره امتحان کنید.";
+        var link = InviteLink(name, s.ChatId);
+        return "🎁 <b>دوستان را دعوت کنید</b>\n\n" +
+               (bonus > 0 ? $"برای هر دوستی که با لینک شما عضو شود و <b>اولین خرید</b> را انجام دهد، <b>{bonus} سیگنال رایگان</b> می‌گیرید.\n" : "") +
+               "دوستان شما هم سیگنال‌های آزمایشی رایگان می‌گیرند.\n\n" +
+               $"لینک شما:\n{link}\n\n" +
+               $"👥 دعوت‌شده‌ها: {s.Referrals} | 🎁 سیگنال جایزه تا حالا: {s.ReferralSignalsEarned}";
+    }
+
+    /// <summary>After a user's first payment, gives their inviter the bonus and tells both sides.</summary>
+    private async Task RewardReferralAsync(long buyerChatId, CancellationToken ct)
+    {
+        if (subs.RewardReferral(buyerChatId) is not { } r) return;
+        await tg.SendToAsync(r.Inviter.ChatId, $"🎁 <b>{r.Bonus} سیگنال رایگان گرفتید!</b> یکی از دوستانی که دعوت کردید خرید کرد. ممنون!\n{AccessLine(r.Inviter)}", ct, Keyboard);
+        await tg.SendToAsync(AdminId, $"🎁 جایزهٔ دعوت: {Html(r.Inviter.Display)} {r.Bonus} سیگنال گرفت.", ct);
+    }
+
+    private string Promo(long chatId, string text)
+    {
+        var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length < 2) return "🏷 کد را بعد از دستور بنویسید، مثلاً: <code>/promo GOLD5</code>";
+        var (error, promo) = subs.UsePromo(chatId, parts[1], DateTime.UtcNow);
+        if (error is not null)
+            return error switch
+            {
+                "EXPIRED" => "⌛ این کد منقضی شده.",
+                "USED_UP" => "😕 ظرفیت این کد تمام شده.",
+                "ALREADY" => "ℹ️ شما این کد را قبلاً استفاده کرده‌اید.",
+                _ => "❌ این کد وجود ندارد.",
+            };
+        log.LogInformation("Promo {Code} used by {Chat}", promo!.Code, chatId);
+        var what = promo.Days > 0 ? $"{promo.Days} روز VIP" + (promo.Signals > 0 ? $" + {promo.Signals} سیگنال" : "") : $"{promo.Signals} سیگنال";
+        return $"✅ <b>کد فعال شد: {what}</b>\n{AccessLine(subs.Get(chatId)!)}";
+    }
+
+    /// <summary>
+    /// Every real signal with its result — wins and losses — so buyers can judge the bot honestly.
+    /// Results are the bot's own (the plan: 50% at TP1, 30% at TP2, 20% at TP3).
+    /// </summary>
+    public string History(int count = 15)
+    {
+        var real = signals.GetAll().Where(s => !s.IsDemo).ToList();
+        if (real.Count == 0) return "📜 هنوز سیگنال واقعی فرستاده نشده.";
+        var closed = real.Where(s => s.Status == SignalStatus.Closed && s.ResultR is not null).ToList();
+        var sb = new StringBuilder($"📜 <b>تاریخچهٔ سیگنال‌ها</b> (همه، با برد و باخت)\n\n");
+        foreach (var s in real.OrderByDescending(s => s.Id).Take(count))
+        {
+            var icon = s.Status switch
+            {
+                SignalStatus.Closed when s.ResultR > 0 => "✅",
+                SignalStatus.Closed when s.ResultR < 0 => "❌",
+                SignalStatus.Closed => "➖",
+                SignalStatus.Pending or SignalStatus.Active => "⏳",
+                _ => "⚪",
+            };
+            sb.AppendLine($"{icon} #{s.Id} {settings.Date(s.CreatedUtc)} {(s.Side == Side.Buy ? "خرید" : "فروش")} {s.Entry.ToString("0.00", CultureInfo.InvariantCulture)} — {StatusDari(s)}");
+        }
+        if (closed.Count > 0)
+        {
+            var total = closed.Sum(s => s.ResultR!.Value);
+            var wins = closed.Count(s => s.ResultR > 0);
+            sb.AppendLine($"\n<b>همه:</b> {closed.Count} بسته، {wins} برد، {closed.Count(s => s.ResultR < 0)} باخت، " +
+                          $"مجموع <b>{total.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R</b>");
+        }
+        sb.Append("⚪ = لیمیت پر نشد یا لغو شد (بدون سود و ضرر)\n1R = فاصلهٔ ورود تا حد ضرر.\n\n" + Disclaimer);
+        return sb.ToString();
+    }
+
+    /// <summary>Called every 15 minutes: "VIP ends in 3 days" and "VIP has ended" messages, each once per VIP period.</summary>
+    public async Task SendRemindersAsync(DateTime nowUtc, CancellationToken ct)
+    {
+        foreach (var u in subs.All().Where(u => u.ChatId != AdminId && !u.Blocked && !u.Gone && !u.Unlimited && u.VipUntilUtc is not null))
+        {
+            var until = u.VipUntilUtc!.Value;
+            if (until > nowUtc && until - nowUtc <= TimeSpan.FromDays(3) && u.VipSoonNoticeFor != until)
+            {
+                subs.Change(u.ChatId, s => s.VipSoonNoticeFor = until);
+                var days = Math.Max(1, (int)Math.Ceiling((until - nowUtc).TotalDays));
+                await tg.SendToAsync(u.ChatId, $"⏰ <b>VIP شما {days} روز دیگر تمام می‌شود</b> ({settings.Date(until)}).\nبرای ادامه بدون وقفه: /buy", ct, Keyboard);
+            }
+            else if (until <= nowUtc && nowUtc - until < TimeSpan.FromDays(7) && u.VipEndedNoticeFor != until)
+            {
+                subs.Change(u.ChatId, s => s.VipEndedNoticeFor = until);
+                await tg.SendToAsync(u.ChatId, "👑 <b>VIP شما تمام شد.</b>\n" + AccessLine(subs.Get(u.ChatId)!) + "\nتمدید: /buy", ct, Keyboard);
+            }
+        }
     }
 
     // ---------------------------------------------------------------- shop
@@ -253,6 +387,7 @@ public sealed class SubscriberBot(
         await tg.SendToAsync(chatId, $"✅ <b>پرداخت موفق بود. ممنون!</b>\n{(sub is null ? "" : AccessLine(sub))}", ct, Keyboard);
         await tg.SendToAsync(AdminId, $"💰 فروش با Stars: {Html(sub?.Display ?? chatId.ToString(CultureInfo.InvariantCulture))} — {Html(pkg?.Title ?? payload)} — ⭐ {stars}\n" +
                                       $"بازپرداخت: <code>/refund {Html(charge)}</code>", ct);
+        await RewardReferralAsync(chatId, ct);
     }
 
     private async Task StartCryptoAsync(long chatId, SalesPackage p, CancellationToken ct)
@@ -341,6 +476,7 @@ public sealed class SubscriberBot(
             var now = DateTime.UtcNow;
             var sub = subs.Change(pay.ChatId, s => { SubscriberStore.Apply(s, pkg?.Signals ?? 0, pkg?.Days ?? 0, now); s.UsdPaid += pay.Usd; });
             await tg.SendToAsync(pay.ChatId, $"✅ <b>پرداخت شما تأیید شد. ممنون!</b>\n{(sub is null ? "" : AccessLine(sub))}", ct, Keyboard);
+            await RewardReferralAsync(pay.ChatId, ct);
             return "✅ تأیید شد";
         }
         await tg.SendToAsync(pay.ChatId, "❌ پرداخت کریپتوی شما تأیید نشد (مبلغ یا تراکنش پیدا نشد). برای سوال: /paysupport", ct, Keyboard);
@@ -423,6 +559,9 @@ public sealed class SubscriberBot(
         "/refund شناسه — برگرداندن Stars\n" +
         "/broadcast متن — پیام به همهٔ کاربران\n" +
         "/sales — تنظیمات فروش (قیمت‌ها، آزمایشی، کیف پول)\n" +
+        "/sales referral 3 — جایزهٔ دعوت (سیگنال)\n" +
+        "/promo add GOLD5 5 100 — کد ۵ سیگنال برای ۱۰۰ نفر (یا 7d = روز VIP)\n" +
+        "/promo list · /promo del GOLD5\n" +
         "(کاربر = @username یا شمارهٔ چت)";
 
     /// <summary>Admin commands for sales. Returns null if the text is not one of them.</summary>
@@ -443,6 +582,7 @@ public sealed class SubscriberBot(
             case "/refund": return parts.Length >= 2 ? await RefundAsync(parts[1], ct) : "بنویسید: <code>/refund شناسهٔ_پرداخت</code>";
             case "/broadcast": return parts.Length >= 2 ? await BroadcastTextAsync(t[(t.IndexOf(' ') + 1)..], ct) : "بنویسید: <code>/broadcast متن پیام</code>";
             case "/sales": return SalesCommand(parts);
+            case "/promo": return PromoAdmin(parts);
             default: return null;
         }
     }
@@ -584,6 +724,7 @@ public sealed class SubscriberBot(
                 case "wallet": s.CryptoWallet = rest.Trim(); break;
                 case "network": s.CryptoNetwork = rest.Trim(); break;
                 case "support": s.SupportContact = rest.Trim(); break;
+                case "referral" when parts.Length == 3 && int.TryParse(parts[2], out var bonus): s.ReferralBonus = bonus; break;
                 case "delpack" when parts.Length == 3: s.Packages.RemoveAll(p => p.Id == parts[2]); break;
                 case "pack" when parts.Length >= 6:
                 {
@@ -612,12 +753,51 @@ public sealed class SubscriberBot(
         sb.AppendLine($"کیف پول: <code>{Html(s.CryptoWallet.Length > 0 ? s.CryptoWallet : "— (کریپتو خاموش)")}</code> (<code>/sales wallet آدرس</code>)");
         sb.AppendLine($"شبکه: {Html(s.CryptoNetwork)} (<code>/sales network USDT TRC20 (Tron)</code>)");
         sb.AppendLine($"پشتیبانی: {Html(s.SupportContact.Length > 0 ? s.SupportContact : "—")} (<code>/sales support @name</code>)");
+        sb.AppendLine($"جایزهٔ دعوت: <b>{s.ReferralBonus}</b> سیگنال برای هر دوستی که خرید کند (<code>/sales referral 3</code>)");
         sb.AppendLine("\n<b>بسته‌ها:</b>");
         foreach (var p in s.Packages)
             sb.AppendLine($"• <code>{Html(p.Id)}</code> {Html(p.Title)}: {PackageWhat(p)} — ⭐{p.Stars} · {p.CryptoUsd.ToString("0.##", CultureInfo.InvariantCulture)} USDT");
         sb.AppendLine("\nبسته را تغییر/اضافه: <code>/sales pack s10 10 250 10 ۱۰ سیگنال</code>");
         sb.AppendLine("(شناسه، تعداد یا 30d، Stars، USDT، نام) · حذف: <code>/sales delpack s10</code>");
         sb.Append("۱ Star ≈ ۰٫۰۲ دلار برای خریدار. صفر = آن روش پرداخت خاموش.");
+        return sb.ToString();
+    }
+
+    /// <summary>/promo add CODE 5|7d [maxUses] [days-valid], /promo list, /promo del CODE.</summary>
+    private string PromoAdmin(string[] parts)
+    {
+        var s = subs.Sales;
+        var action = parts.Length >= 2 ? parts[1].ToLowerInvariant() : "list";
+        string? error = null;
+        if (action == "add" && parts.Length >= 4)
+        {
+            var code = parts[2].ToUpperInvariant();
+            var amount = parts[3];
+            var days = amount.EndsWith('d') && int.TryParse(amount[..^1], out var d) ? d : 0;
+            var count = days == 0 && int.TryParse(amount, out var c) ? c : 0;
+            var max = parts.Length >= 5 && int.TryParse(parts[4], out var m) ? m : 0;
+            DateTime? expires = parts.Length >= 6 && int.TryParse(parts[5], out var valid) && valid > 0 ? DateTime.UtcNow.AddDays(valid) : null;
+            s.Promos.RemoveAll(p => p.Code.Equals(code, StringComparison.OrdinalIgnoreCase));
+            s.Promos.Add(new PromoCode { Code = code, Signals = count, Days = days, MaxUses = max, ExpiresUtc = expires });
+            error = subs.UpdateSales(s);
+            if (error is null)
+                return $"✅ کد <code>{Html(code)}</code> ساخته شد: {(days > 0 ? $"{days} روز VIP" : $"{count} سیگنال")}" +
+                       (max > 0 ? $"، برای {max} نفر" : "، بدون محدودیت") + (expires is { } e ? $"، تا {settings.Date(e)}" : "") +
+                       $"\nکاربران می‌نویسند: <code>/promo {Html(code)}</code>";
+        }
+        else if (action == "add") error = "بنویسید: <code>/promo add GOLD5 5 100</code> (کد، سیگنال یا 7d، تعداد نفر، روز اعتبار)";
+        else if (action == "del" && parts.Length >= 3)
+        {
+            s.Promos.RemoveAll(p => p.Code.Equals(parts[2], StringComparison.OrdinalIgnoreCase));
+            error = subs.UpdateSales(s);
+            if (error is null) return $"🗑 کد {Html(parts[2])} حذف شد.";
+        }
+        if (error is not null) return "❌ " + error;
+        if (s.Promos.Count == 0) return "🏷 هنوز کدی نیست. بسازید: <code>/promo add GOLD5 5 100</code>";
+        var sb = new StringBuilder("🏷 <b>کدهای تخفیف</b>\n");
+        foreach (var p in s.Promos)
+            sb.AppendLine($"<code>{Html(p.Code)}</code>: {(p.Days > 0 ? $"{p.Days} روز VIP" : $"{p.Signals} سیگنال")} — استفاده {p.Uses}" +
+                          (p.MaxUses > 0 ? $"/{p.MaxUses}" : "") + (p.ExpiresUtc is { } e ? $" — تا {settings.Date(e)}" : ""));
         return sb.ToString();
     }
 

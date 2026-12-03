@@ -18,6 +18,18 @@ public sealed class SalesPackage
     public double CryptoUsd { get; set; }
 }
 
+/// <summary>A code users type (/promo CODE) for free signals or VIP days.</summary>
+public sealed class PromoCode
+{
+    public string Code { get; set; } = "";
+    public int Signals { get; set; }
+    public int Days { get; set; }
+    /// <summary>How many users can use it (0 = no limit).</summary>
+    public int MaxUses { get; set; }
+    public int Uses { get; set; }
+    public DateTime? ExpiresUtc { get; set; }
+}
+
 /// <summary>Sales settings the admin can change in Telegram (/sales) or on the web page.</summary>
 public sealed class SalesSettings
 {
@@ -30,6 +42,9 @@ public sealed class SalesSettings
     public string CryptoNetwork { get; set; } = "USDT TRC20 (Tron)";
     /// <summary>Who users contact for help with payments (shown in /paysupport), for example "@your_name".</summary>
     public string SupportContact { get; set; } = "";
+    /// <summary>Free signals for a user when a friend they invited makes a first payment (0 = no reward).</summary>
+    public int ReferralBonus { get; set; } = 3;
+    public List<PromoCode> Promos { get; set; } = [];
     public List<SalesPackage> Packages { get; set; } =
     [
         new() { Id = "s10", Title = "۱۰ سیگنال", Signals = 10, Stars = 250, CryptoUsd = 10 },
@@ -60,6 +75,16 @@ public sealed class Subscriber
     public double UsdPaid { get; set; }
     /// <summary>The last time the user got the "out of signals" message, so it is not repeated for every signal.</summary>
     public DateTime? LastNoCreditNoticeUtc { get; set; }
+    /// <summary>The user who invited this one (from the invite link).</summary>
+    public long? ReferredBy { get; set; }
+    /// <summary>True once the inviter got the reward for this user's first payment.</summary>
+    public bool ReferralRewarded { get; set; }
+    public int Referrals { get; set; }
+    public int ReferralSignalsEarned { get; set; }
+    public List<string> UsedPromos { get; set; } = [];
+    /// <summary>The VIP end time the "ends soon" reminder was sent for, and the one the "ended" message was sent for.</summary>
+    public DateTime? VipSoonNoticeFor { get; set; }
+    public DateTime? VipEndedNoticeFor { get; set; }
 
     public bool IsVip(DateTime nowUtc) => Unlimited || VipUntilUtc > nowUtc;
     public bool HasAccess(DateTime nowUtc) => !Blocked && (IsVip(nowUtc) || Credits > 0);
@@ -117,6 +142,10 @@ public sealed class SubscriberStore
         if (s.Packages.Any(p => string.IsNullOrWhiteSpace(p.Id) || p.Stars < 0 || p.CryptoUsd < 0 || p.Signals < 0 || p.Days < 0 || (p.Signals == 0 && p.Days == 0)))
             return "Every package needs an id and some signals or days";
         if (s.Packages.Select(p => p.Id).Distinct().Count() != s.Packages.Count) return "Package ids must be different";
+        if (s.ReferralBonus is < 0 or > 1000) return "Referral bonus must be 0–1000";
+        if (s.Promos.Any(p => string.IsNullOrWhiteSpace(p.Code) || p.Code.Contains(' ') || (p.Signals <= 0 && p.Days <= 0) || p.MaxUses < 0))
+            return "Every promo code needs a code without spaces and some signals or days";
+        if (s.Promos.Select(p => p.Code.ToUpperInvariant()).Distinct().Count() != s.Promos.Count) return "Promo codes must be different";
         lock (_lock)
         {
             _data.Sales = Clone(s);
@@ -208,6 +237,49 @@ public sealed class SubscriberStore
             change(p);
             Save();
             return Clone(p);
+        }
+    }
+
+    /// <summary>
+    /// Uses a promo code for a user: checks it exists, is not expired or used up, and was not used by this user before.
+    /// Returns (error, code) — error is null on success, and the code's signals/days were added.
+    /// </summary>
+    public (string? Error, PromoCode? Promo) UsePromo(long chatId, string code, DateTime nowUtc)
+    {
+        lock (_lock)
+        {
+            var user = _data.Subscribers.FirstOrDefault(x => x.ChatId == chatId);
+            var promo = _data.Sales.Promos.FirstOrDefault(p => string.Equals(p.Code, code.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (user is null || promo is null) return ("NOT_FOUND", null);
+            if (promo.ExpiresUtc < nowUtc) return ("EXPIRED", null);
+            if (promo.MaxUses > 0 && promo.Uses >= promo.MaxUses) return ("USED_UP", null);
+            if (user.UsedPromos.Contains(promo.Code, StringComparer.OrdinalIgnoreCase)) return ("ALREADY", null);
+            promo.Uses++;
+            user.UsedPromos.Add(promo.Code);
+            Apply(user, promo.Signals, promo.Days, nowUtc);
+            Save();
+            return (null, Clone(promo));
+        }
+    }
+
+    /// <summary>
+    /// After a user's first real payment: gives the inviter the referral bonus, once. Returns the inviter (copy)
+    /// and the bonus, or null when there is nothing to give.
+    /// </summary>
+    public (Subscriber Inviter, int Bonus)? RewardReferral(long buyerChatId)
+    {
+        lock (_lock)
+        {
+            var buyer = _data.Subscribers.FirstOrDefault(x => x.ChatId == buyerChatId);
+            if (buyer?.ReferredBy is not { } inviterId || buyer.ReferralRewarded) return null;
+            var inviter = _data.Subscribers.FirstOrDefault(x => x.ChatId == inviterId);
+            var bonus = _data.Sales.ReferralBonus;
+            buyer.ReferralRewarded = true;
+            if (inviter is null || bonus <= 0) { Save(); return null; }
+            inviter.Credits += bonus;
+            inviter.ReferralSignalsEarned += bonus;
+            Save();
+            return (Clone(inviter), bonus);
         }
     }
 
