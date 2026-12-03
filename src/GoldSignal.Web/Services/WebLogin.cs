@@ -21,7 +21,7 @@ public static class WebLogin
         {
             var password = ctx.RequestServices.GetRequiredService<IOptionsMonitor<AppOptions>>().CurrentValue.WebPassword;
             var path = ctx.Request.Path.Value ?? "/";
-            if (string.IsNullOrEmpty(password) || path is "/login.html" or "/api/login" or "/style.css" or "/status.html" or "/status" or "/api/public/status")
+            if (string.IsNullOrEmpty(password) || path is "/login.html" or "/api/login" or "/style.css" or "/status.html" or "/status" or "/api/public/status" or "/api/ea/signals")
             {
                 await next();
                 return;

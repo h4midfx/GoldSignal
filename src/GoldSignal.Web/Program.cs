@@ -234,6 +234,12 @@ api.MapGet("/sessions", () => MarketClock.Snapshot(DateTime.UtcNow));
 
 app.MapGet("/status", () => Results.Redirect("/status.html"));
 
+// Feed for the MT5 copy-trading EA (mt5/GoldSignalCopier.mq5). Needs the X-EA-Key header; off while EaKey is empty.
+api.MapGet("/ea/signals", (HttpContext ctx, SignalStore store, IOptionsMonitor<AppOptions> o) =>
+    EaFeed.KeyOk(o.CurrentValue.EaKey, ctx.Request.Headers["X-EA-Key"].FirstOrDefault())
+        ? Results.Text(EaFeed.Build(store.GetAll(), DateTime.UtcNow), "text/plain")
+        : Results.StatusCode(StatusCodes.Status401Unauthorized));
+
 // Public status page data (no login, see status.html): is the bot running, the live score, and finished signals.
 // Open signals are only counted, never shown, so paid levels stay with members.
 api.MapGet("/public/status", async (UptimeService uptime, ReportService reports, SignalStore store, TelegramNotifier tg, CancellationToken ct) =>

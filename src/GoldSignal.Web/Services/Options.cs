@@ -28,6 +28,11 @@ public sealed class AppOptions
     public string DataFolder { get; set; } = "data";
     /// <summary>Password for the web page. Empty = no login (fine on your own PC; set one on a server).</summary>
     public string WebPassword { get; set; } = "";
+    /// <summary>
+    /// Key for the MT5 copy-trading EA (mt5/GoldSignalCopier.mq5), sent as the X-EA-Key header to /api/ea/signals.
+    /// Empty = the EA endpoint is off. Use a long random value; put it only in appsettings.Local.json.
+    /// </summary>
+    public string EaKey { get; set; } = "";
     public SignalSettings Signals { get; set; } = new();
     /// <summary>Date the current strategy settings went live; the live scoreboard counts from here.</summary>
     public DateTime StrategySince { get; set; } = new(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc);

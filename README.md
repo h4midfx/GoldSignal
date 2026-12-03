@@ -186,3 +186,7 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - One open signal at a time **per market**; the prop risk rules (daily loss, open risk) count all markets together.
 - Silver signals show 3 decimals, say XAGUSD/نقره, and use 5000 oz per lot for the lot size (yours and subscribers'). The broker price offset (`/offset`) is for gold only.
 - The web page's chart and analysis still show gold; silver signals appear in the signal list, Telegram, the status page and the reports.
+
+## Step 15 features (MT5 copy-trading EA)
+- `mt5/GoldSignalCopier.mq5`: an MT5 Expert Advisor that reads `/api/ea/signals` and places the trades with your risk %, split 50/30/20 over TP1/TP2/TP3, moves the stop like the bot, and cancels or closes when the bot does. **Demo accounts only** unless you turn on `AllowLiveAccount`. Setup: `mt5/README.md`.
+- The feed needs `EaKey` in `appsettings.Local.json` (sent as the `X-EA-Key` header); without it the feed is off.
