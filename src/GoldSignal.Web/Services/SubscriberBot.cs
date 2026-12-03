@@ -22,6 +22,7 @@ public sealed class SubscriberBot(
     BotSettings settings,
     MarketState market,
     AutoTradeBot autoBot,
+    PropBot propBot,
     IOptions<AppOptions> options,
     ILogger<SubscriberBot> log)
 {
@@ -46,8 +47,9 @@ public sealed class SubscriberBot(
                 new[] { new { text = BtnBuy[i] }, new { text = BtnMe[i] } },
                 new[] { new { text = BtnLast[i] }, new { text = BtnHistory[i] } },
                 new[] { new { text = BtnInvite[i] }, new { text = BtnRecord[i] } },
-                new[] { new { text = BtnLot[i] }, new { text = BtnLang[i] } },
-                new[] { new { text = AutoTradeBot.Button[i] }, new { text = BtnHelp[i] } },
+                new[] { new { text = BtnLot[i] }, new { text = PropBot.Button[i] } },
+                new[] { new { text = AutoTradeBot.Button[i] }, new { text = BtnLang[i] } },
+                new[] { new { text = BtnHelp[i] } },
             },
             resize_keyboard = true,
             is_persistent = true,
@@ -102,6 +104,7 @@ public sealed class SubscriberBot(
 
         var messageId = msg.TryGetProperty("message_id", out var mid) ? mid.GetInt64() : 0;
         if (await autoBot.HandleTextAsync(chatId, messageId, text, ct)) return;
+        if (await propBot.HandleTextAsync(chatId, text, ct)) return;
 
         var command = text.Split(' ', '@')[0].ToLowerInvariant();
         bool Is(string[] button) => button.Contains(text);
@@ -115,6 +118,11 @@ public sealed class SubscriberBot(
         if (AutoTradeBot.Button.Contains(text))
         {
             await autoBot.ShowPanelAsync(chatId, ct);
+            return;
+        }
+        if (PropBot.Button.Contains(text))
+        {
+            await propBot.ShowPanelAsync(chatId, ct);
             return;
         }
         string? reply;
@@ -223,10 +231,10 @@ public sealed class SubscriberBot(
     public static double ContractSize(Signal s) => s.Symbol.StartsWith("XAG", StringComparison.OrdinalIgnoreCase) ? 5000 : 100;
 
     /// <summary>The user's own lot size and money at risk for a signal, or nulls when no account size is set.</summary>
-    public static (double? Lots, double? Risk) PersonalLots(Subscriber s, Signal signal)
+    public static (double? Lots, double? Risk) PersonalLots(Subscriber s, Signal signal, double? riskPct = null)
     {
         if (s.AccountSize is not { } size || size <= 0) return (null, null);
-        var risk = Math.Round(size * s.RiskPercent / 100, 2);
+        var risk = Math.Round(size * (riskPct ?? s.RiskPercent) / 100, 2);
         return (RiskRules.Lots(risk, signal.Entry, signal.StopLoss, ContractSize(signal)), risk);
     }
 
@@ -257,7 +265,7 @@ public sealed class SubscriberBot(
     }
 
     private static bool IsButton(string text) =>
-        new[] { BtnBuy, BtnMe, BtnLast, BtnRecord, BtnHelp, BtnInvite, BtnHistory, BtnLang, BtnLot, AutoTradeBot.Button }.Any(b => b.Contains(text));
+        new[] { BtnBuy, BtnMe, BtnLast, BtnRecord, BtnHelp, BtnInvite, BtnHistory, BtnLang, BtnLot, AutoTradeBot.Button, PropBot.Button }.Any(b => b.Contains(text));
 
     private string LastSignal(Subscriber sub)
     {
@@ -751,6 +759,7 @@ public sealed class SubscriberBot(
     {
         var sent = new List<long>();
         if (signal.IsDemo) return sent;
+        var all = signals.GetAll(); // for the prop-firm checks
         var sales = subs.Sales;
         var expires = signal.ExpiresUtc is { } exp ? $"{settings.Time(exp)} ({settings.Label})" : null;
         foreach (var user in subs.All().Where(u => u.ChatId != AdminId && !u.Blocked && !u.Gone))
@@ -783,8 +792,15 @@ public sealed class SubscriberBot(
                 <= 2 => L(lang, $"\n\n📦 {after.Credits} سیگنال دیگر دارید. /buy", $"\n\n📦 You have {after.Credits} signals left. /buy"),
                 _ => "",
             };
-            var (lots, risk) = PersonalLots(user, signal);
-            if (await tg.SendToAsync(user.ChatId, NewSignal(signal, lang, lots, risk, expires) + note, ct, Kb(lang)))
+            // Prop mode: lower risk, or "skip this one" when it could break the daily / max loss limit.
+            var prop = user.Prop is { } rules
+                ? PropGuard.Check(rules, user.RiskPercent, all.Where(s => s.Id != signal.Id && s.SentTo.Contains(user.ChatId)), now)
+                : null;
+            var (lots, risk) = PersonalLots(user, signal, prop?.RiskPct);
+            var propNote = prop is null ? ""
+                : prop.Ok ? L(lang, $"\n🏦 پراپ ({Html(user.Prop!.Firm)}): ریسک {prop.RiskPct:0.##}٪", $"\n🏦 Prop ({Html(user.Prop!.Firm)}): risk {prop.RiskPct:0.##}%")
+                : "\n\n⛔ 🏦 <b>" + PropBot.Reason(prop.Reason, lang) + "</b>";
+            if (await tg.SendToAsync(user.ChatId, NewSignal(signal, lang, lots, risk, expires) + propNote + note, ct, Kb(lang)))
             {
                 sent.Add(user.ChatId);
                 if (!free) signal.PaidBy.Add(user.ChatId); // given back if the limit order never fills

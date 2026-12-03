@@ -25,6 +25,7 @@ public sealed class TelegramBot(
     JournalAdmin journalAdmin,
     MarketShadowService marketShadow,
     AutoTradeBot autoBot,
+    PropBot propBot,
     ILogger<TelegramBot> log) : BackgroundService
 {
     private static readonly Dictionary<string, string> WhyDari = new()
@@ -303,6 +304,7 @@ public sealed class TelegramBot(
     {
         var adminId = long.Parse(options.Value.TelegramChatId, CultureInfo.InvariantCulture);
         if (await autoBot.HandleTextAsync(adminId, messageId, text, ct)) return;
+        if (await propBot.HandleTextAsync(adminId, text, ct)) return;
         var trimmed = text.Trim();
         if (_askPrefix is { } prefix)
         {
@@ -581,6 +583,10 @@ public sealed class TelegramBot(
             && await subscribers.HandleCallbackAsync(long.Parse(from, CultureInfo.InvariantCulture), data, ct) is { } shopNote)
         {
             note = shopNote;
+        }
+        else if (data.StartsWith("pf:") && await propBot.HandleCallbackAsync(long.Parse(from, CultureInfo.InvariantCulture), data, ct) is { } propNote)
+        {
+            note = propNote;
         }
         else if (data.StartsWith("at:") && await autoBot.HandleCallbackAsync(long.Parse(from, CultureInfo.InvariantCulture), data, ct) is { } autoNote)
         {

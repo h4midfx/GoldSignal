@@ -64,10 +64,22 @@ public sealed class AutoTrader(
             return L(lang, $"🤖 نماد <code>{symbol}</code> در بروکر شما پیدا نشد. در «🤖 ترید خودکار» نام نماد را درست کنید.",
                            $"🤖 Symbol <code>{symbol}</code> was not found at your broker. Fix the symbol name in «🤖 Auto trade».");
 
-        var risk = info.Equity * a.RiskPercent / 100;
+        var riskPct = a.RiskPercent;
+        if (PropOf(a) is { } rules)
+        {
+            // Prop challenge: lower risk, and no trade when its loss could come close to the daily or max limit.
+            riskPct = PropGuard.SafeRisk(rules, a.RiskPercent);
+            var (initial, dayStart) = PropBalances(a, info, DateTime.UtcNow);
+            var check = PropGuard.CheckMoney(rules, initial, dayStart, info.Equity, initial * riskPct / 100);
+            if (!check.Ok)
+                return L(lang, $"🤖🏦 #{s.Id} باز نشد: ", $"🤖🏦 #{s.Id} not opened: ") + PropBot.Reason(check.Reason, lang) +
+                       L(lang, $"\n(امروز {check.TodayPct:+0.##;-0.##;0}٪، از شروع {check.TotalPct:+0.##;-0.##;0}٪)",
+                               $"\n(today {check.TodayPct:+0.##;-0.##;0}%, since start {check.TotalPct:+0.##;-0.##;0}%)");
+        }
+        var risk = info.Equity * riskPct / 100;
         var parts = AutoTradeMath.Split(risk, s.Entry, s.StopLoss, spec, price.LossTickValue);
         if (parts.Count == 0)
-            return L(lang, $"🤖 #{s.Id} باز نشد: کوچک‌ترین لات بیشتر از {a.RiskPercent}٪ ریسک دارد.", $"🤖 #{s.Id} not opened: the smallest lot risks more than {a.RiskPercent}%.");
+            return L(lang, $"🤖 #{s.Id} باز نشد: کوچک‌ترین لات بیشتر از {riskPct}٪ ریسک دارد.", $"🤖 #{s.Id} not opened: the smallest lot risks more than {riskPct}%.");
 
         var buy = s.Side == Side.Buy;
         var now = buy ? price.Ask : price.Bid;
@@ -116,6 +128,33 @@ public sealed class AutoTrader(
                           $"🤖 <b>Auto trade #{s.Id}</b>: {record.Volume.ToString("0.##", CultureInfo.InvariantCulture)} lots {symbol} ({kind}, {parts.Count - errors.Count}/{parts.Count} parts), risk about {risk:0.##} {info.Currency}")
             : L(lang, $"🤖 ترید خودکار #{s.Id} باز نشد.", $"🤖 Auto trade #{s.Id} was not opened.");
         return errors.Count == 0 ? head : head + "\n⚠️ " + System.Net.WebUtility.HtmlEncode(string.Join("\n", errors));
+    }
+
+    private PropRules? PropOf(AutoAccount a) => subs.Get(a.ChatId)?.Prop ?? a.Prop;
+
+    /// <summary>
+    /// The challenge's starting balance (taken when prop mode is first used on this account) and the balance at the
+    /// start of the prop day (the higher of balance and equity, read once after midnight Central European time).
+    /// </summary>
+    private (double Initial, double DayStart) PropBalances(AutoAccount a, MetaApiAccountInfo info, DateTime nowUtc)
+    {
+        var day = PropGuard.PropDay(nowUtc);
+        if (a.PropInitialBalance > 0 && a.PropDay == day) return (a.PropInitialBalance, a.PropDayStartBalance);
+        var after = accounts.Change(a.ChatId, x =>
+        {
+            if (x.PropInitialBalance <= 0) x.PropInitialBalance = info.Balance;
+            if (x.PropDay != day) { x.PropDay = day; x.PropDayStartBalance = Math.Max(info.Balance, info.Equity); }
+        })!;
+        return (after.PropInitialBalance, after.PropDayStartBalance);
+    }
+
+    /// <summary>Once a day, right after midnight in Europe: remember each prop account's balance for the daily limit.</summary>
+    public async Task RefreshPropDayAsync(DateTime nowUtc, CancellationToken ct)
+    {
+        if (!api.IsConfigured) return;
+        var day = PropGuard.PropDay(nowUtc);
+        foreach (var a in accounts.All().Where(a => a.State == "ready" && a.PropDay != day && PropOf(a) is not null))
+            if (await api.AccountInfoAsync(a.MetaApiId, ct) is { } info) PropBalances(a, info, nowUtc);
     }
 
     /// <summary>Follows a signal's change on every account that traded it.</summary>

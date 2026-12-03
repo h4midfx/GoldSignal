@@ -1,3 +1,4 @@
+using GoldSignal.Core;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 
@@ -117,6 +118,8 @@ public sealed class Subscriber
     public DateTime? WinBackSentFor { get; set; }
     /// <summary>Local date (yyyy-MM-dd) of the last VIP morning summary.</summary>
     public string? LastDailyFor { get; set; }
+    /// <summary>The user's prop-firm challenge (null = off): caps the risk and says when to skip a signal.</summary>
+    public PropRules? Prop { get; set; }
 
     public bool IsVip(DateTime nowUtc) => Unlimited || VipUntilUtc > nowUtc;
     public bool HasAccess(DateTime nowUtc) => !Blocked && (IsVip(nowUtc) || Credits > 0);

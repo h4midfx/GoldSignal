@@ -239,7 +239,9 @@ public sealed class AutoTradeBot(
             {
                 rows.Add([a.Enabled ? Btn("⏸ خاموش کن", "⏸ Turn off", "at:off") : Btn("▶️ روشن کن", "▶️ Turn on", "at:on"), Btn("⚖️ ریسک", "⚖️ Risk", "at:risk")]);
                 rows.Add([Btn("🟡 نماد طلا", "🟡 Gold symbol", "at:gsym"), Btn("⚪ نماد نقره", "⚪ Silver symbol", "at:ssym")]);
-                if (a.Trades.Count > 0) rows.Add([Btn("📊 نتیجهٔ معامله‌ها", "📊 Trade results", "at:results")]);
+                rows.Add(a.Trades.Count > 0
+                    ? [Btn("📊 نتیجهٔ معامله‌ها", "📊 Trade results", "at:results"), Btn("🏦 قوانین پراپ", "🏦 Prop rules", "pf:panel")]
+                    : [Btn("🏦 قوانین پراپ", "🏦 Prop rules", "pf:panel")]);
                 if (a.IsReal && !a.RealConfirmed) rows.Add([Btn("⚠️ اجازه برای حساب واقعی", "⚠️ Allow real account", "at:real")]);
             }
             else if (a.State == "error") rows.Add([Btn("🔗 اتصال دوباره", "🔗 Connect again", "at:connect")]);

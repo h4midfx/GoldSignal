@@ -129,6 +129,7 @@ public sealed class SignalWorker(
             }
 
             await marketShadow.RunAsync(now, blackout, ct); // BTC…: recorded only, never sent
+            await AutoTradeAsync(() => autoTrader.RefreshPropDayAsync(now, ct)); // prop daily-loss start balance
 
             if (botSettings.TryClaimDailyReport(now))
             {

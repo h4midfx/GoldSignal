@@ -1,3 +1,4 @@
+using GoldSignal.Core;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 
@@ -38,6 +39,12 @@ public sealed class AutoAccount
     public string SilverSymbol { get; set; } = "XAGUSD";
     public DateTime CreatedUtc { get; set; }
     public List<AutoTradeRecord> Trades { get; set; } = [];
+    /// <summary>Prop rules for this account when the owner is not a subscriber (the admin).</summary>
+    public PropRules? Prop { get; set; }
+    /// <summary>Balance when the prop challenge started, and at the start of the current prop day (Central European time).</summary>
+    public double PropInitialBalance { get; set; }
+    public double PropDayStartBalance { get; set; }
+    public DateTime? PropDay { get; set; }
 
     public bool CanTrade => State == "ready" && Enabled && (!IsReal || RealConfirmed);
     public string SymbolFor(string market) => market.StartsWith("XAG", StringComparison.OrdinalIgnoreCase) ? SilverSymbol : GoldSymbol;

@@ -56,6 +56,7 @@ builder.Services.AddSingleton(sp => new MetaApiClient(
 builder.Services.AddSingleton(sp => new AutoTradeStore(sp.GetRequiredService<IOptions<AppOptions>>()));
 builder.Services.AddSingleton<AutoTrader>();
 builder.Services.AddSingleton<AutoTradeBot>();
+builder.Services.AddSingleton<PropBot>();
 builder.Services.AddSingleton<ChartService>();
 builder.Services.AddSingleton<SignalWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SignalWorker>());
