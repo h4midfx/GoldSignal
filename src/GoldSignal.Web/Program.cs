@@ -46,6 +46,7 @@ builder.Services.AddSingleton<ReportService>();
 builder.Services.AddSingleton<UptimeService>();
 builder.Services.AddSingleton<SubscriberStore>();
 builder.Services.AddSingleton<SubscriberBot>();
+builder.Services.AddSingleton<ShadowService>();
 builder.Services.AddSingleton<ChartService>();
 builder.Services.AddSingleton<SignalWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SignalWorker>());
@@ -135,6 +136,20 @@ api.MapPost("/signals/{id:long}/taken", (long id, string? value, SignalStore sto
 });
 
 api.MapGet("/analytics", (SignalStore store) => Analytics.Build(store.GetAll()));
+api.MapGet("/shadow", (ReportService reports, ShadowService shadow) =>
+{
+    var c = reports.Shadow();
+    var m = c.MainBacktest;
+    return new
+    {
+        compare = new
+        {
+            live = c.Live, main = c.Main, backtest = c.Backtest,
+            mainBacktest = m is null ? null : new { m.Closed, m.WinRate, m.TotalR, m.AverageR },
+        },
+        trades = shadow.Live().TakeLast(30).Reverse(),
+    };
+});
 
 // ---- Selling signals (admin) ----
 api.MapGet("/sales", (SubscriberStore subs) =>

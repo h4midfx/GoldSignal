@@ -29,6 +29,7 @@ public sealed class SignalWorker(
     BotSettings botSettings,
     UptimeService uptime,
     SubscriberBot subscribers,
+    ShadowService shadow,
     IOptions<AppOptions> options,
     ILogger<SignalWorker> log) : BackgroundService
 {
@@ -67,6 +68,7 @@ public sealed class SignalWorker(
             var events = await news.GetEventsAsync(ct);
             var candles = await provider.GetM15Async(1500, ct);
             await CheckHealthAsync(now, IsStale(candles, now) ? "STALE" : null, ct);
+            shadow.Record(candles); // the shadow strategy is only recorded, never sent
             var blackout = NewsFilter.ActiveBlackout(events, now, settings.NewsBlackoutBeforeMinutes, settings.NewsBlackoutAfterMinutes);
 
             foreach (var sig in store.GetOpen())

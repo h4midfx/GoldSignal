@@ -175,3 +175,8 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **Weekly results post**: every Friday the channel gets the week's signals with the bot's result (no account money).
 - **VIP 3 months** package (`vip90`): 90 days for 3600⭐ / 120 USDT (20% cheaper than 3 × one month). Added once to existing setups; if you delete it, it stays deleted.
 - **Public status page** `/status` (no login, even with `WebPassword`): bot running or not, market open, live score, a results chart (total R after each signal), and every finished signal. Open signals are only counted, never shown.
+
+## Step 13 features (shadow strategy)
+- A second, much simpler strategy runs in the **shadow**: a London breakout (Asian range 00:00–07:00 UTC; first 15-minute close outside it before 10:00 UTC; stop at the middle of the range; target 2R; closed at 16:00 UTC if neither is hit). It is **only recorded** (`data/shadow-london.json`), never sent.
+- `/analysis` in Telegram and the analysis card on the 🧪 Backtest tab compare it with the SMC strategy: live since the settings went live, and on the backtest's price history (`/api/shadow`).
+- Use it as a reference point: if after 30+ trades the plain breakout does better per trade than SMC, the SMC filters are not adding value.

@@ -6,7 +6,7 @@ using GoldSignal.Core;
 namespace GoldSignal.Web.Services;
 
 /// <summary>Builds the Dari texts for the risk status, the daily report and the backtest summary.</summary>
-public sealed class ReportService(SignalStore store, BotSettings settings, NewsService news, BacktestService backtest, Microsoft.Extensions.Options.IOptions<AppOptions> options)
+public sealed class ReportService(SignalStore store, BotSettings settings, NewsService news, BacktestService backtest, ShadowService shadow, Microsoft.Extensions.Options.IOptions<AppOptions> options)
 {
     public static readonly IReadOnlyDictionary<string, string> BlockDari = new Dictionary<string, string>
     {
@@ -185,6 +185,24 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
         ["Friday"] = "جمعه", ["Sunday"] = "یکشنبه",
     };
 
+    /// <summary>SMC strategy next to the shadow London breakout: live since the settings went live, and on the backtest history.</summary>
+    public sealed record ShadowCompare(ShadowSummary Live, LiveScore Main, ShadowSummary? Backtest, BacktestResult? MainBacktest);
+
+    public ShadowCompare Shadow() => new(ShadowSummary.From(shadow.Live()), Score(), shadow.Backtest(), backtest.Result);
+
+    public string ShadowText()
+    {
+        var c = Shadow();
+        string R(double v) => v.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture) + "R";
+        var sb = new StringBuilder("\n🧪 <b>مقایسه با استراتژی سایه (شکست لندن)</b> — فقط ثبت می‌شود، فرستاده نمی‌شود\n");
+        sb.AppendLine($"زنده از {settings.Date(c.Main.SinceUtc)}: SMC {c.Main.Trades} معامله، {N(c.Main.WinRate)}٪ برد، {R(c.Main.TotalR)} | " +
+                      $"لندن {c.Live.Trades} معامله، {N(c.Live.WinRate)}٪ برد، {R(c.Live.TotalR)}");
+        if (c.Backtest is { } b && c.MainBacktest is { } m)
+            sb.AppendLine($"بک‌تست: SMC میانگین {R(m.AverageR)} در {m.Closed} معامله | لندن میانگین {R(b.AverageR)} در {b.Trades} معامله");
+        sb.AppendLine("میانگین R در هر معامله را مقایسه کنید؛ اگر بعد از ۳۰+ معامله لندن بهتر بود، ارزش بررسی دارد.");
+        return sb.ToString();
+    }
+
     /// <summary>Where the strategy wins and loses: by session, side, score, order type and weekday.</summary>
     public string AnalysisText()
     {
@@ -218,6 +236,7 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
             sb.AppendLine($"🔒 بستن دستی شما در {a.ComparedTrades} معامله نسبت به نقشهٔ ربات: <b>{a.MyMinusBotR.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R</b>" +
                           (a.MyMinusBotR < 0 ? " (بهتر بود به نقشه پایبند بمانید)" : a.MyMinusBotR > 0 ? " (بستن شما بهتر بود)" : ""));
         if (a.Trades is > 0 and < 30) sb.AppendLine("⚠️ تعداد معامله‌ها هنوز کم است؛ این اعداد بیشتر شانس است تا قاعده.");
+        sb.Append(ShadowText());
         sb.Append("📤 همهٔ سیگنال‌ها در اکسل: /export");
         return sb.ToString();
     }

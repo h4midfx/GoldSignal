@@ -18,6 +18,7 @@ const T = {
     btDone: "آخرین اجرا: {t}", btPeriod: "دوره", btSignals: "سیگنال", btClosed: "بسته", btWinRate: "درصد برد", btTotalR: "مجموع R",
     btAvgR: "میانگین R", btPf: "Profit factor", btMaxDd: "بیشترین افت (R)", btStreak: "باخت پشت سر هم", btExpired: "منقضی / لغو",
     anTitle: "تحلیل نتایج واقعی", anExport: "📤 دانلود همهٔ سیگنال‌ها (CSV / Excel)",
+    anShadow: "🧪 مقایسه با استراتژی سایه (شکست لندن، فقط ثبت می‌شود)", anLive: "زنده", anBt: "بک‌تست", anAvg: "میانگین",
     anNone: "هنوز سیگنال واقعی بسته نشده. بعد از چند معامله اینجا معلوم می‌شود کدام سشن، جهت و امتیاز بهتر کار می‌کند.",
     anSummary: "{n} سیگنال بسته‌شده.", anFew: "تعداد هنوز کم است؛ این اعداد بیشتر شانس است تا قاعده.",
     anMine: "معامله‌های شما: {n}، مجموع {r}R.", anVsBot: "بستن دستی شما در {n} معامله نسبت به نقشهٔ ربات: {r}R.",
@@ -107,6 +108,7 @@ const T = {
     btDone: "Last run: {t}", btPeriod: "Period", btSignals: "Signals", btClosed: "Closed", btWinRate: "Win rate", btTotalR: "Total R",
     btAvgR: "Average R", btPf: "Profit factor", btMaxDd: "Max drawdown (R)", btStreak: "Losing streak", btExpired: "Expired / cancelled",
     anTitle: "Real results analysis", anExport: "📤 Download all signals (CSV / Excel)",
+    anShadow: "🧪 Compared with the shadow strategy (London breakout, recorded only)", anLive: "Live", anBt: "Backtest", anAvg: "average",
     anNone: "No real signal has closed yet. After a few trades this shows which session, side and score work best.",
     anSummary: "{n} closed signals.", anFew: "Still few trades; these numbers are more luck than rule.",
     anMine: "Your trades: {n}, total {r}R.", anVsBot: "Your own closes in {n} trades compared with the bot's plan: {r}R.",
@@ -682,6 +684,22 @@ async function loadAnalytics() {
       <b class="ltr ${g.totalR >= 0 ? "up" : "down"}">${sign(g.totalR)}R</b></div>`).join("");
   $("an-groups").innerHTML = block(t("anSession"), a.bySession) + block(t("anSide"), a.bySide) + block(t("anScore"), a.byScore) +
     block(t("anOrder"), a.byOrderType) + block(t("anDay"), a.byWeekday);
+  loadShadow();
+}
+
+async function loadShadow() {
+  let d;
+  try { d = await api("shadow"); } catch { return; }
+  const c = d.compare, sign = (v) => (v > 0 ? "+" : "") + v;
+  const row = (name, trades, win, total, avg) =>
+    `<tr><td>${name}</td><td class="ltr">${trades}</td><td class="ltr">${win}%</td><td class="ltr ${total >= 0 ? "up" : "down"}">${sign(total)}R</td><td class="ltr">${sign(avg)}R</td></tr>`;
+  let html = `<h3 class="small">${t("anShadow")}</h3><table class="tbl"><tr><th></th><th>#</th><th>%</th><th>R</th><th>${t("anAvg")}</th></tr>` +
+    row(`SMC · ${t("anLive")}`, c.main.trades, c.main.winRate, c.main.totalR, c.main.averageR) +
+    row(`London · ${t("anLive")}`, c.live.trades, c.live.winRate, c.live.totalR, c.live.averageR);
+  if (c.mainBacktest && c.backtest) html +=
+    row(`SMC · ${t("anBt")}`, c.mainBacktest.closed, c.mainBacktest.winRate, c.mainBacktest.totalR, c.mainBacktest.averageR) +
+    row(`London · ${t("anBt")}`, c.backtest.trades, c.backtest.winRate, c.backtest.totalR, c.backtest.averageR);
+  $("an-shadow").innerHTML = html + "</table>";
 }
 
 async function loadBacktest() {
