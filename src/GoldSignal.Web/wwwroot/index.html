@@ -42,6 +42,7 @@
     <button class="tab" data-tab="risk" data-i18n="tabRisk">ریسک</button>
     <button class="tab" data-tab="backtest" data-i18n="tabBacktest">بک‌تست</button>
     <button class="tab" data-tab="calc" data-i18n="tabCalc">محاسبهٔ لات</button>
+    <button class="tab" data-tab="sales" data-i18n="tabSales">💎 فروش</button>
   </nav>
 
   <main>
@@ -162,6 +163,12 @@
     <!-- Backtest -->
     <section id="tab-backtest" class="tab-page">
       <div class="card">
+        <h2 data-i18n="anTitle">تحلیل نتایج واقعی</h2>
+        <p class="muted small" id="an-summary"></p>
+        <div id="an-groups"></div>
+        <a class="btn" href="/api/export.csv" download data-i18n="anExport">📤 دانلود همهٔ سیگنال‌ها (CSV / Excel)</a>
+      </div>
+      <div class="card">
         <h2 data-i18n="backtestTitle">بک‌تست روی تاریخچهٔ واقعی طلا</h2>
         <p class="muted small" data-i18n="backtestNote"></p>
         <button class="btn" id="bt-run" data-i18n="backtestRun">اجرای بک‌تست</button>
@@ -179,6 +186,49 @@
     </section>
 
     <!-- Lot calculator -->
+    <section id="tab-sales" class="tab-page">
+      <div class="card">
+        <h2 data-i18n="salesTitle">فروش سیگنال</h2>
+        <div class="stats bt-stats" id="sales-stats"></div>
+        <p class="muted small" data-i18n="salesNote"></p>
+      </div>
+      <div class="grid two">
+        <div class="card calc">
+          <h2 data-i18n="salesSettings">تنظیمات</h2>
+          <div class="form">
+            <label><span data-i18n="salesEnabled">فروش روشن</span><input type="checkbox" id="s-enabled"></label>
+            <label><span data-i18n="salesTrial">سیگنال آزمایشی رایگان</span><input type="number" id="s-trial" min="0" max="1000" step="1"></label>
+            <label><span data-i18n="salesWallet">آدرس کیف پول USDT</span><input type="text" id="s-wallet" class="ltr"></label>
+            <label><span data-i18n="salesNetwork">شبکه</span><input type="text" id="s-network" class="ltr"></label>
+            <label><span data-i18n="salesSupport">پشتیبانی (@name)</span><input type="text" id="s-support" class="ltr"></label>
+          </div>
+          <h3 class="small" data-i18n="salesPackages">بسته‌ها</h3>
+          <div id="s-packages"></div>
+          <button class="btn small-btn" id="s-addpack" data-i18n="salesAddPack">+ بسته</button>
+          <button class="btn" id="s-save" data-i18n="save">ذخیره</button>
+          <span class="small" id="s-msg"></span>
+        </div>
+        <div class="card calc">
+          <h2 data-i18n="salesGive">هدیه / دسترسی رایگان</h2>
+          <div class="form">
+            <label><span data-i18n="salesWho">کاربر (@username یا شماره)</span><input type="text" id="g-who" class="ltr"></label>
+            <label><span data-i18n="salesWhat">چه چیزی (10، 30d، unlimited)</span><input type="text" id="g-what" class="ltr" value="10"></label>
+          </div>
+          <button class="btn" id="g-give" data-i18n="salesGiveBtn">🎁 بده</button>
+          <button class="btn" id="g-take" data-i18n="salesTakeBtn">پس بگیر</button>
+          <span class="small" id="g-msg"></span>
+        </div>
+      </div>
+      <div class="card">
+        <h2 data-i18n="salesPayments">پرداخت‌ها</h2>
+        <div id="s-payments" class="table-wrap"></div>
+      </div>
+      <div class="card">
+        <h2 data-i18n="salesUsers">کاربران</h2>
+        <div id="s-users" class="table-wrap"></div>
+      </div>
+    </section>
+
     <section id="tab-calc" class="tab-page">
       <div class="card calc">
         <h2 data-i18n="calcTitle">محاسبهٔ حجم معامله (لات)</h2>

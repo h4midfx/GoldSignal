@@ -121,3 +121,37 @@ account before using it on a prop account.
   against the backtest average. `/week` shows the text any time. Sent to your own chat only, never the channel.
 * **Price-feed alert**: if no fresh prices arrive for 45 minutes while the market is open (API key used up,
   internet down…), the bot tells you on Telegram, and again when prices are back.
+
+## Step 6, 7, 8 and 9 features
+
+**6. Closing a trade yourself.** Under every signal in Telegram there is a **🔒 I closed it** button (and `/close`;
+on the web page a **🔒 I closed it** button on the card). The bot asks for your close price (your broker's chart),
+saves it and works out your real result: parts the plan closes at TPs the bot saw hit count at those TPs, the rest at
+your price. Your result is used for the account, daily loss limit and reports. The bot still follows the signal to the end,
+so the strategy scoreboard can still be compared with the backtest. Typing `/close 3 3745.20` also works, and so do
+Dari digits.
+
+**7. Running all the time.**
+* After a restart, the bot tells you if it was off while the market was open (signals may have been missed).
+* A daily backup of the database and settings goes to `data/backups/` (the last 14 days are kept).
+* `scripts/start-bot.ps1` starts the bot and restarts it after a crash. `scripts/install-autostart.ps1` makes Windows
+  start it when you log in. `scripts/deploy-server.ps1 -Server 1.2.3.4` publishes it to a Linux server (see `docs/DEPLOY.md`).
+
+**8. Results analysis.** `/analysis` (and the Backtest page) shows the real results by session (London / New York
+killzone), side, score, order type and weekday, and how your own closes compare with the bot's plan.
+`/export` (or the download button) gives all signals as a CSV file for Excel.
+
+**9. Selling signals.** Anyone can open the bot in Telegram and press Start:
+* New users get free test signals (default **5**, set by the admin).
+* More signals are bought with **Telegram Stars** (paid inside Telegram) or **USDT**: the user sends the transaction ID
+  and the admin checks the wallet and taps Approve.
+* Packages: a number of signals, or VIP = unlimited signals for some days. Prices are set by the admin.
+* Users who get a signal also get its TP/SL updates. Users with no signals left get a short "new signal, /buy" notice
+  (at most every 12 hours). Demo signals are never sent to users.
+* Admin (your own chat): `/admin`, `/users`, `/give @user 10` (or `30d`, `unlimited`), `/take`, `/block`, `/unblock`,
+  `/payments`, `/refund`, `/broadcast`, `/sales` (trial, packages, wallet, on/off). The same is on the web page under **💎 Sales**.
+* If `TelegramChannelId` is set, the channel still gets every signal for free. Clear it if you sell signals.
+
+> Before selling: the strategy has no proven edge yet (see Backtest results). Selling trading signals may need a
+> licence in some countries, and Telegram's rules say digital goods in bots should be paid with Stars. Check both first.
+

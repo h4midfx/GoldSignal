@@ -21,6 +21,7 @@ public sealed class TelegramBot(
     BotSettings settings,
     ReportService reports,
     BacktestService backtest,
+    SubscriberBot subscribers,
     ILogger<TelegramBot> log) : BackgroundService
 {
     private static readonly Dictionary<string, string> WhyDari = new()
@@ -62,6 +63,10 @@ public sealed class TelegramBot(
         "💱 /offset — یکی کردن قیمت با بروکر (FTMO، FundedNext)\n" +
         "📊 /score — نتیجهٔ واقعی از شروع تنظیمات فعلی\n" +
         "🗓 /week — گزارش هفته\n" +
+        "🔒 /close — معامله را بستم (ثبت قیمت بستن)\n" +
+        "📈 /analysis — نتیجه به تفکیک سشن، جهت و امتیاز\n" +
+        "📤 /export — فایل اکسل (CSV) همهٔ سیگنال‌ها\n" +
+        "👑 /admin — فروش سیگنال، کاربران، هدیه دادن\n" +
         "⚙️ /settings — تنظیمات (انتخاب وقت: آلمان، کابل، ...)\n\n" +
         "سیگنال‌های جدید خودکار برای شما فرستاده می‌شوند؛ لازم نیست چیزی بنویسید.";
 
@@ -76,6 +81,8 @@ public sealed class TelegramBot(
     private const string BtnRisk = "🛡 ریسک";
     private const string BtnReport = "📋 گزارش روز";
     private const string BtnBacktest = "🧪 بک‌تست";
+    private const string BtnClose = "🔒 معامله را بستم";
+    private const string BtnAnalysis = "📈 تحلیل نتایج";
 
     internal static readonly string Keyboard = JsonSerializer.Serialize(new
     {
@@ -83,6 +90,7 @@ public sealed class TelegramBot(
         {
             new[] { new { text = BtnStatus }, new { text = BtnSignal } },
             new[] { new { text = BtnNext }, new { text = BtnNews } },
+            new[] { new { text = BtnClose }, new { text = BtnAnalysis } },
             new[] { new { text = BtnRisk }, new { text = BtnReport } },
             new[] { new { text = BtnBacktest }, new { text = BtnSessions } },
             new[] { new { text = BtnSettings }, new { text = BtnHelp } },
@@ -94,17 +102,10 @@ public sealed class TelegramBot(
     private const string Description =
         "🟡 ربات سیگنال طلا (XAUUSD) — تایم ۱۵ دقیقه، روش SMC\n\n" +
         "ربات هر ۱۵ دقیقه بازار را بررسی می‌کند و وقتی ستاپ خوب پیدا شود، سیگنال خرید یا فروش (مارکت یا لیمیت) با حد ضرر و ۳ حد سود می‌فرستد.\n\n" +
-        "منو:\n" +
-        "📊 /status — تحلیل فعلی\n" +
-        "📈 /signal — آخرین سیگنال\n" +
-        "⏰ /next — زمان بررسی بعدی\n" +
-        "📰 /news — خبرهای مهم\n" +
-        "🕐 /sessions — سشن‌های بازار\n" +
-        "🛡 /risk — مدیریت ریسک پراپ\n" +
-        "📋 /report — گزارش روز\n" +
-        "🧪 /backtest — بک‌تست\n" +
-        "⚙️ /settings — تنظیمات و انتخاب وقت\n\n" +
-        "⚠️ مشورهٔ مالی نیست.";
+        "🎁 بعد از Start چند سیگنال آزمایشی رایگان می‌گیرید.\n" +
+        "💎 سیگنال بیشتر: با Telegram Stars یا کریپتو (/buy)\n" +
+        "📊 نتیجهٔ واقعی ربات همیشه قابل دیدن است (/score)\n\n" +
+        "⚠️ مشورهٔ مالی نیست. معامله با طلا ریسک بالا دارد.";
 
     private const string ShortDescription = "سیگنال طلا XAUUSD — تایم ۱۵ دقیقه، روش SMC، با حد ضرر و حد سود. /help";
 
@@ -136,13 +137,34 @@ public sealed class TelegramBot(
                         await HandleButtonAsync(http, baseUrl, cb, ct);
                         continue;
                     }
+                    if (update.TryGetProperty("pre_checkout_query", out var checkout))
+                    {
+                        await subscribers.HandlePreCheckoutAsync(checkout, ct);
+                        continue;
+                    }
                     if (!update.TryGetProperty("message", out var msg)) continue;
-                    if (msg.GetProperty("date").GetInt64() < started) continue; // ignore old messages
+                    var isPayment = msg.TryGetProperty("successful_payment", out _);
+                    // Old messages are skipped after a restart, but a payment must never be lost.
+                    if (!isPayment && msg.GetProperty("date").GetInt64() < started) continue;
                     var chatId = msg.GetProperty("chat").GetProperty("id").GetInt64().ToString(CultureInfo.InvariantCulture);
-                    if (chatId != o.TelegramChatId) continue;
+                    if (chatId != o.TelegramChatId || isPayment)
+                    {
+                        // Everyone else (and payments, also the admin's own test payments): the public subscriber bot.
+                        await subscribers.HandleUserMessageAsync(msg, ct);
+                        continue;
+                    }
                     var text = msg.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
-                    var (reply, markup) = Reply(text);
+                    if (await subscribers.AdminCommandAsync(text, ct) is { } adminReply)
+                    {
+                        await notifier.SendTextAsync(adminReply, ct, Keyboard);
+                        continue;
+                    }
+                    if (text.Trim().StartsWith("/payments", StringComparison.OrdinalIgnoreCase)) continue;
+                    var (reply, markup) = ReplyTo(text);
                     await notifier.SendTextAsync(reply, ct, markup);
+                    if (text.Trim().StartsWith("/export", StringComparison.OrdinalIgnoreCase))
+                        await notifier.SendPrivateDocumentAsync(ExportCsv(store.GetAll()),
+                            $"goldsignal-{DateTime.UtcNow:yyyy-MM-dd}.csv", "📤 همهٔ سیگنال‌ها (وقت‌ها به UTC)", ct);
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
@@ -172,8 +194,27 @@ public sealed class TelegramBot(
                 new { command = "offset", description = "💱 قیمت بروکر (FTMO، FundedNext)" },
                 new { command = "score", description = "📊 نتیجهٔ واقعی سیگنال‌ها" },
                 new { command = "week", description = "🗓 گزارش هفته" },
+                new { command = "close", description = "🔒 معامله را بستم (ثبت قیمت)" },
+                new { command = "analysis", description = "📈 نتیجه به تفکیک سشن و امتیاز" },
+                new { command = "export", description = "📤 فایل CSV سیگنال‌ها" },
+                new { command = "admin", description = "👑 فروش و کاربران" },
                 new { command = "settings", description = "⚙️ تنظیمات (وقت)" },
                 new { command = "help", description = "❓ راهنما و منو" },
+            },
+            // The full menu only in your own chat; everyone else sees the public menu below.
+            scope = new { type = "chat", chat_id = long.Parse(options.Value.TelegramChatId, CultureInfo.InvariantCulture) },
+        }, ct);
+        await PostAsync(http, baseUrl + "setMyCommands", new
+        {
+            commands = new[]
+            {
+                new { command = "start", description = "🟡 شروع و سیگنال آزمایشی رایگان" },
+                new { command = "buy", description = "💎 خرید سیگنال (Stars یا کریپتو)" },
+                new { command = "me", description = "👤 سیگنال‌های باقی‌مانده" },
+                new { command = "signal", description = "📈 آخرین سیگنال من" },
+                new { command = "score", description = "📊 نتیجهٔ واقعی ربات" },
+                new { command = "paysupport", description = "🆘 کمک برای پرداخت" },
+                new { command = "help", description = "❓ راهنما" },
             },
         }, ct);
         await PostAsync(http, baseUrl + "setMyDescription", new { description = Description }, ct);
@@ -207,7 +248,82 @@ public sealed class TelegramBot(
         }
     }
 
-    internal string Answer(string text) => Reply(text).Text;
+    internal string Answer(string text) => ReplyTo(text).Text;
+
+    /// <summary>The CSV export as UTF-8 with a byte-order mark, so Excel opens it correctly.</summary>
+    internal static byte[] ExportCsv(IEnumerable<Signal> signals) =>
+        [.. Encoding.UTF8.GetPreamble(), .. Encoding.UTF8.GetBytes(Analytics.Csv(signals))];
+
+    // After "I closed it" was tapped: the signal whose close price the next message gives.
+    private long? _awaitingCloseId;
+
+    /// <summary>Like Reply, but first takes a close price when the bot just asked for one.</summary>
+    internal (string Text, string Markup) ReplyTo(string text)
+    {
+        if (_awaitingCloseId is { } id)
+        {
+            _awaitingCloseId = null;
+            if (TryPrice(text.Trim(), out var price))
+            {
+                var (msg, sig) = reports.RecordClose(id, price, DateTime.UtcNow);
+                return (msg, sig is null ? Keyboard : TelegramNotifier.ClosedButtons(id));
+            }
+        }
+        return Reply(text);
+    }
+
+    /// <summary>Reads a price typed as 3745.20, 3745,20 or with Dari/Arabic digits.</summary>
+    public static bool TryPrice(string text, out double price)
+    {
+        var sb = new StringBuilder();
+        foreach (var ch in text.Trim())
+        {
+            if (ch is >= '۰' and <= '۹') sb.Append((char)('0' + (ch - '۰')));
+            else if (ch is >= '٠' and <= '٩') sb.Append((char)('0' + (ch - '٠')));
+            else if (ch is ',' or '٫' or '.') sb.Append('.');
+            else sb.Append(ch);
+        }
+        return double.TryParse(sb.ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out price) && price > 0;
+    }
+
+    /// <summary>
+    /// /close → which trades can be closed, with buttons. /close 2 3745.20 → saves it.
+    /// /close 3745.20 → for the newest open trade. /close 2 undo → removes your close.
+    /// </summary>
+    private (string, string) CloseCommand(string t)
+    {
+        var parts = t.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var list = reports.Closable();
+        if (parts.Length == 3 && long.TryParse(parts[1].TrimStart('#'), out var id3))
+        {
+            if (parts[2] is "undo" or "پاک") return (reports.UndoClose(id3), Keyboard);
+            if (TryPrice(parts[2], out var p3)) return Saved(reports.RecordClose(id3, p3, DateTime.UtcNow));
+        }
+        if (parts.Length == 2 && TryPrice(parts[1], out var p2))
+        {
+            if (list.Count == 0) return ("📭 معاملهٔ بازی برای بستن نیست.", Keyboard);
+            return Saved(reports.RecordClose(list[0].Id, p2, DateTime.UtcNow));
+        }
+        if (list.Count == 0) return ("📭 معاملهٔ بازی برای بستن نیست.\nبعداً: <code>/close شماره قیمت</code> مثلاً <code>/close 3 3745.20</code>", Keyboard);
+        var sb = new StringBuilder("🔒 <b>کدام معامله را بستید؟</b>\nدکمه را بزنید، بعد قیمت بستن را بفرستید.\nیا بنویسید: <code>/close شماره قیمت</code>\n\n");
+        foreach (var s in list)
+            sb.AppendLine($"#{s.Id} {(s.Side == Side.Buy ? "خرید" : "فروش")} از {P(s.Entry)} — {StatusDari(s)}");
+        var markup = JsonSerializer.Serialize(new
+        {
+            inline_keyboard = list.Select(s => new[] { new { text = $"🔒 #{s.Id} {(s.Side == Side.Buy ? "خرید" : "فروش")} {P(s.Entry)}", callback_data = $"close:{s.Id}" } }),
+        });
+        return (sb.ToString(), markup);
+
+        (string, string) Saved((string Text, Signal? Sig) r) => (r.Text, r.Sig is null ? Keyboard : TelegramNotifier.ClosedButtons(r.Sig.Id));
+    }
+
+    private static string StatusDari(Signal s) => s.Status switch
+    {
+        SignalStatus.Pending => "لیمیت پر نشده",
+        SignalStatus.Active => s.TpHit > 0 ? $"باز، TP{s.TpHit} خورده" : "باز",
+        SignalStatus.Closed => $"ربات بست ({(s.ResultR ?? 0).ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R)",
+        _ => "تمام شده",
+    };
 
     /// <summary>The answer to a message, and the buttons to show with it.</summary>
     internal (string Text, string Markup) Reply(string text)
@@ -226,6 +342,10 @@ public sealed class TelegramBot(
             ("/offset", _) => (OffsetCommand(t), Keyboard),
             ("/score", _) => (reports.ScoreText(), Keyboard),
             ("/week", _) => (reports.WeeklyReport(DateTime.UtcNow), Keyboard),
+            ("/close", _) => CloseCommand(t),
+            (_, BtnClose) => CloseCommand("/close"),
+            ("/analysis", _) or (_, BtnAnalysis) => (reports.AnalysisText(), Keyboard),
+            ("/export", _) => ("📤 فایل CSV همهٔ سیگنال‌ها را می‌فرستم…", Keyboard),
             ("/report", _) or (_, BtnReport) => (reports.DailyReport(DateTime.UtcNow), Keyboard),
             ("/backtest", _) or (_, BtnBacktest) => (BacktestCommand(t), Keyboard),
             _ => (Help, Keyboard),
@@ -335,7 +455,12 @@ public sealed class TelegramBot(
         var from = cb.GetProperty("from").GetProperty("id").GetInt64().ToString(CultureInfo.InvariantCulture);
         var data = cb.TryGetProperty("data", out var d) ? d.GetString() ?? "" : "";
         string note = "";
-        if (from == options.Value.TelegramChatId && JournalTap(data) is { } journal)
+        if ((data.StartsWith("buy:") || data.StartsWith("pay:"))
+            && await subscribers.HandleCallbackAsync(long.Parse(from, CultureInfo.InvariantCulture), data, ct) is { } shopNote)
+        {
+            note = shopNote;
+        }
+        else if (from == options.Value.TelegramChatId && JournalTap(data) is { } journal)
         {
             note = journal.Note;
             if (cb.TryGetProperty("message", out var m))
@@ -345,6 +470,22 @@ public sealed class TelegramBot(
                     message_id = m.GetProperty("message_id").GetInt64(),
                     reply_markup = JsonDocument.Parse(journal.Markup).RootElement,
                 }, ct);
+        }
+        else if (from == options.Value.TelegramChatId && data.StartsWith("close:") && long.TryParse(data[6..], out var closeId)
+                 && store.Get(closeId) is { } toClose)
+        {
+            _awaitingCloseId = closeId;
+            note = "قیمت بستن را بفرستید";
+            await notifier.SendTextAsync(
+                $"🔒 معاملهٔ #{closeId} ({(toClose.Side == Side.Buy ? "خرید" : "فروش")} از {P(toClose.Entry)})\n" +
+                "به چه قیمتی بستید؟ فقط عدد را بفرستید، مثلاً <code>" + P(toClose.Entry) + "</code>\n" +
+                "(قیمت چارت بروکر خودتان)",
+                ct, JsonSerializer.Serialize(new { force_reply = true, input_field_placeholder = "مثلاً " + P(toClose.Entry) }));
+        }
+        else if (from == options.Value.TelegramChatId && data.StartsWith("unclose:") && long.TryParse(data[8..], out var undoId))
+        {
+            note = "پاک شد";
+            await notifier.SendTextAsync(reports.UndoClose(undoId), ct, Keyboard);
         }
         else if (from == options.Value.TelegramChatId && data.StartsWith("tz:") && settings.SetZone(data[3..]))
         {

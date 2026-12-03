@@ -36,7 +36,7 @@ public static class RiskRules
 
     /// <summary>Profit or loss in dollars of a closed signal.</summary>
     public static double PnlMoney(Signal s) =>
-        s.ResultR is { } r && s.RiskMoney is { } m && Counts(s) ? Math.Round(r * m, 2) : 0;
+        s.TradeR is { } r && s.RiskMoney is { } m && Counts(s) ? Math.Round(r * m, 2) : 0;
 
     /// <summary>
     /// Checks the account against the prop rules. A new trade is only allowed if, even when it and every
@@ -45,13 +45,14 @@ public static class RiskRules
     public static RiskStatus Evaluate(IEnumerable<Signal> signals, RiskSettings rs, DateTime dayStartUtc)
     {
         var counted = signals.Where(Counts).ToList();
-        var closed = counted.Where(s => s.Status == SignalStatus.Closed && s.ResultR is not null).ToList();
-        var todayClosed = closed.Where(s => s.ClosedUtc >= dayStartUtc).OrderByDescending(s => s.ClosedUtc).ToList();
+        // Your own close (if you told the bot) counts before the bot's result.
+        var closed = counted.Where(s => s.IsDoneForTrader).ToList();
+        var todayClosed = closed.Where(s => s.TradeClosedUtc >= dayStartUtc).OrderByDescending(s => s.TradeClosedUtc).ToList();
 
         var totalPnl = Math.Round(closed.Sum(PnlMoney), 2);
         var todayPnl = Math.Round(todayClosed.Sum(PnlMoney), 2);
         // Only trades that can still lose: after TP1 the stop is at entry or better.
-        var openRisk = counted.Where(s => s.Status == SignalStatus.Active && s.TpHit == 0).Sum(s => s.RiskMoney ?? 0);
+        var openRisk = counted.Where(s => s.Status == SignalStatus.Active && s.TpHit == 0 && s.MyResultR is null).Sum(s => s.RiskMoney ?? 0);
 
         var equity = rs.Balance + totalPnl;
         var nextRisk = Math.Round(Math.Max(0, equity) * rs.RiskPercent / 100, 2);
@@ -63,7 +64,7 @@ public static class RiskRules
         var streak = 0;
         foreach (var s in todayClosed)
         {
-            if (s.ResultR < 0) streak++;
+            if (s.TradeR < 0) streak++;
             else break;
         }
 

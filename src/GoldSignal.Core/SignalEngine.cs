@@ -252,6 +252,41 @@ public static class SignalTracker
         return true;
     }
 
+    /// <summary>
+    /// Saves that the trader closed the trade at <paramref name="price"/>. Parts the plan closes at TPs the bot saw hit
+    /// (50% at TP1, 30% at TP2) count at those TPs, the rest at the given price. Returns an error text or null.
+    /// The bot keeps following the signal, so its own result can still be compared with the backtest.
+    /// </summary>
+    public static string? ManualClose(Signal sig, double price, DateTime nowUtc)
+    {
+        if (price <= 0 || double.IsNaN(price) || double.IsInfinity(price)) return "BAD_PRICE";
+        if (Math.Abs(price - sig.Entry) > sig.Entry * 0.1) return "FAR_PRICE";
+        if (sig.Entry == sig.StopLoss) return "BAD_PRICE";
+        double R(double level) => (level - sig.Entry) / (sig.Entry - sig.StopLoss);
+        double[] tps = [sig.Tp1, sig.Tp2, sig.Tp3];
+        var hit = sig.Status is SignalStatus.Active or SignalStatus.Closed ? Math.Min(sig.TpHit, 2) : 0;
+        double result = 0, remaining = 1;
+        for (var k = 0; k < hit; k++)
+        {
+            result += Parts[k] * R(tps[k]);
+            remaining -= Parts[k];
+        }
+        result += remaining * R(price);
+        sig.MyClosePrice = price;
+        sig.MyClosedUtc = nowUtc;
+        sig.MyResultR = Math.Round(result, 2);
+        sig.Taken = true;
+        return null;
+    }
+
+    /// <summary>Removes the trader's own close (typo, wrong signal).</summary>
+    public static void ClearManualClose(Signal sig)
+    {
+        sig.MyClosePrice = null;
+        sig.MyClosedUtc = null;
+        sig.MyResultR = null;
+    }
+
     private static void Finish(Signal sig, SignalStatus status, DateTime time, string reason)
     {
         sig.Status = status;

@@ -62,9 +62,9 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
     {
         var from = settings.DayStartUtc(nowUtc).AddDays(-6);
         var week = store.GetAll().Where(s => !s.IsDemo && s.CreatedUtc >= from).ToList();
-        var closed = week.Where(s => s.Status == SignalStatus.Closed && s.ResultR is not null).ToList();
+        var closed = week.Where(s => s.IsDoneForTrader).ToList();
         var counted = closed.Where(RiskRules.Counts).ToList();
-        var rSum = counted.Sum(s => s.ResultR!.Value);
+        var rSum = counted.Sum(s => s.TradeR!.Value);
         var money = counted.Sum(RiskRules.PnlMoney);
 
         var sb = new StringBuilder($"🗓 <b>گزارش هفته</b> — {settings.Date(from)} تا {settings.Date(nowUtc)}\n\n");
@@ -72,18 +72,107 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
         else
         {
             sb.AppendLine($"📈 سیگنال: {week.Count} (گرفتم: {week.Count(s => s.Taken == true)}، نگرفتم: {week.Count(s => s.Taken == false)})");
-            sb.AppendLine($"✅ برد: {closed.Count(s => s.ResultR > 0)} | ❌ باخت: {closed.Count(s => s.ResultR < 0)} | ➖ سربه‌سر: {closed.Count(s => s.ResultR == 0)} | ⏳ باز: {week.Count(s => s.IsOpen)}");
+            sb.AppendLine($"✅ برد: {closed.Count(s => s.TradeR > 0)} | ❌ باخت: {closed.Count(s => s.TradeR < 0)} | ➖ سربه‌سر: {closed.Count(s => s.TradeR == 0)} | ⏳ باز: {week.Count(s => s.IsOpen && !s.IsDoneForTrader)}");
             sb.AppendLine($"💵 نتیجهٔ هفته: <b>{rSum.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R</b> ({Signed(money)})");
             if (counted.Count > 0)
             {
-                var best = counted.MaxBy(s => s.ResultR)!;
-                var worst = counted.MinBy(s => s.ResultR)!;
-                sb.AppendLine($"🏆 بهترین: #{best.Id} {best.ResultR!.Value.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R | 📉 بدترین: #{worst.Id} {worst.ResultR!.Value.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R");
+                var best = counted.MaxBy(s => s.TradeR)!;
+                var worst = counted.MinBy(s => s.TradeR)!;
+                sb.AppendLine($"🏆 بهترین: #{best.Id} {best.TradeR!.Value.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R | 📉 بدترین: #{worst.Id} {worst.TradeR!.Value.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R");
             }
         }
         var r = Risk(nowUtc);
         sb.AppendLine($"💰 حساب: <b>{M(r.Equity)}</b> (کل: {Signed(r.TotalPnl)})\n");
         sb.Append(ScoreText());
+        return sb.ToString();
+    }
+
+    /// <summary>Saves your own close price for a signal. Returns the text to show and the saved signal (null on error).</summary>
+    public (string Text, Signal? Signal) RecordClose(long id, double price, DateTime nowUtc)
+    {
+        if (store.Get(id) is not { } sig) return ($"❌ سیگنال #{id} پیدا نشد.", null);
+        var error = SignalTracker.ManualClose(sig, price, nowUtc);
+        if (error is not null)
+            return (error == "FAR_PRICE"
+                ? $"❌ قیمت {P(price)} از ورود #{id} ({P(sig.Entry)}) خیلی دور است. قیمت را دوباره چک کنید."
+                : "❌ قیمت درست نیست. مثلاً بنویسید: <code>3745.20</code>", null);
+        store.Update(sig);
+        return (CloseText(sig), sig);
+    }
+
+    public string CloseText(Signal s)
+    {
+        var r = s.MyResultR ?? 0;
+        var money = RiskRules.PnlMoney(s);
+        var sb = new StringBuilder($"🔒 <b>ثبت شد: معاملهٔ #{s.Id} را بستید</b>\n");
+        sb.AppendLine($"قیمت بستن: <code>{P(s.MyClosePrice ?? 0)}</code> (ورود {P(s.Entry)}، حد ضرر {P(s.StopLoss)})");
+        sb.AppendLine($"{(r > 0 ? "✅" : r < 0 ? "❌" : "➖")} نتیجهٔ شما: <b>{r.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R</b>" +
+            (s.RiskMoney is not null ? $" ({Signed(money)})" : ""));
+        var parts = s.Status is SignalStatus.Active or SignalStatus.Closed ? Math.Min(s.TpHit, 2) : 0;
+        if (parts > 0)
+            sb.AppendLine($"ℹ️ {(parts == 1 ? "۵۰٪ در TP1" : "۵۰٪ در TP1 و ۳۰٪ در TP2")} بسته حساب شده (طبق سیگنال)، بقیه به قیمت شما.");
+        if (s.IsOpen) sb.AppendLine("ربات خودش سیگنال را تا آخر دنبال می‌کند تا نتیجهٔ استراتژی هم معلوم شود.");
+        sb.Append("حساب و حد ضرر روزانه با نتیجهٔ شما حساب می‌شود.");
+        return sb.ToString();
+    }
+
+    public string UndoClose(long id)
+    {
+        if (store.Get(id) is not { } sig) return $"❌ سیگنال #{id} پیدا نشد.";
+        SignalTracker.ClearManualClose(sig);
+        store.Update(sig);
+        return $"↩️ بستن دستی #{id} پاک شد. دوباره ثبت کنید: <code>/close {id} قیمت</code>";
+    }
+
+    /// <summary>Signals you may still want to close yourself: open in the bot and not closed by you.</summary>
+    public List<Signal> Closable() => store.GetAll()
+        .Where(s => !s.IsDemo && s.Taken != false && s.MyResultR is null && (s.IsOpen || s.ClosedUtc > DateTime.UtcNow.AddDays(-2)))
+        .OrderByDescending(s => s.Id).Take(5).ToList();
+
+    private static string P(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
+
+    private static readonly Dictionary<string, string> KeysDari = new()
+    {
+        ["london"] = "کیل‌زون لندن", ["newyork"] = "کیل‌زون نیویورک", ["other"] = "وقت‌های دیگر",
+        ["Buy"] = "خرید", ["Sell"] = "فروش", ["Market"] = "مارکت", ["Limit"] = "لیمیت",
+        ["Monday"] = "دوشنبه", ["Tuesday"] = "سه‌شنبه", ["Wednesday"] = "چهارشنبه", ["Thursday"] = "پنجشنبه",
+        ["Friday"] = "جمعه", ["Sunday"] = "یکشنبه",
+    };
+
+    /// <summary>Where the strategy wins and loses: by session, side, score, order type and weekday.</summary>
+    public string AnalysisText()
+    {
+        var a = Analytics.Build(store.GetAll());
+        var sb = new StringBuilder("📈 <b>تحلیل نتایج سیگنال‌ها</b>\n");
+        if (a.Trades == 0)
+        {
+            sb.AppendLine("هنوز هیچ سیگنال واقعی بسته نشده. بعد از چند معامله اینجا معلوم می‌شود کدام سشن، جهت و امتیاز بهتر کار می‌کند.");
+        }
+        else
+        {
+            sb.AppendLine($"{a.Trades} سیگنال بسته‌شده (نتیجه‌ای که ربات دنبال کرده)\n");
+            void Block(string title, IReadOnlyList<GroupStat> rows)
+            {
+                if (rows.Count == 0) return;
+                sb.AppendLine($"<b>{title}</b>");
+                foreach (var g in rows)
+                    sb.AppendLine($"{(g.TotalR > 0 ? "🟢" : g.TotalR < 0 ? "🔴" : "⚪")} {KeysDari.GetValueOrDefault(g.Key, g.Key)}: {g.Trades} معامله، برد {N(g.WinRate)}٪، " +
+                                  $"{g.TotalR.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R");
+                sb.AppendLine();
+            }
+            Block("🕐 سشن", a.BySession);
+            Block("↕️ جهت", a.BySide);
+            Block("⭐ امتیاز", a.ByScore);
+            Block("📝 نوع سفارش", a.ByOrderType);
+            Block("📅 روز هفته", a.ByWeekday);
+        }
+        if (a.MyTrades > 0)
+            sb.AppendLine($"👤 معامله‌های شما: {a.MyTrades}، مجموع {a.MyTotalR.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R");
+        if (a.ComparedTrades > 0)
+            sb.AppendLine($"🔒 بستن دستی شما در {a.ComparedTrades} معامله نسبت به نقشهٔ ربات: <b>{a.MyMinusBotR.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R</b>" +
+                          (a.MyMinusBotR < 0 ? " (بهتر بود به نقشه پایبند بمانید)" : a.MyMinusBotR > 0 ? " (بستن شما بهتر بود)" : ""));
+        if (a.Trades is > 0 and < 30) sb.AppendLine("⚠️ تعداد معامله‌ها هنوز کم است؛ این اعداد بیشتر شانس است تا قاعده.");
+        sb.Append("📤 همهٔ سیگنال‌ها در اکسل: /export");
         return sb.ToString();
     }
 
@@ -144,8 +233,8 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
     {
         var dayStart = settings.DayStartUtc(nowUtc);
         var all = store.GetAll().Where(s => !s.IsDemo).ToList();
-        var today = all.Where(s => s.CreatedUtc >= dayStart || s.ClosedUtc >= dayStart).ToList();
-        var closedToday = today.Where(s => s.Status == SignalStatus.Closed && s.ClosedUtc >= dayStart && s.ResultR is not null).ToList();
+        var today = all.Where(s => s.CreatedUtc >= dayStart || s.TradeClosedUtc >= dayStart).ToList();
+        var closedToday = today.Where(s => s.IsDoneForTrader && s.TradeClosedUtc >= dayStart).ToList();
         var counted = closedToday.Where(RiskRules.Counts).ToList();
         var r = Risk(nowUtc);
 
@@ -157,8 +246,8 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
         else
         {
             sb.AppendLine($"📈 سیگنال‌های امروز: {today.Count} (گرفتم: {today.Count(s => s.Taken == true)}، نگرفتم: {today.Count(s => s.Taken == false)})");
-            sb.AppendLine($"✅ برد: {closedToday.Count(s => s.ResultR > 0)} | ❌ باخت: {closedToday.Count(s => s.ResultR < 0)} | ➖ سربه‌سر: {closedToday.Count(s => s.ResultR == 0)} | ⏳ باز: {today.Count(s => s.IsOpen)}");
-            var rSum = counted.Sum(s => s.ResultR!.Value);
+            sb.AppendLine($"✅ برد: {closedToday.Count(s => s.TradeR > 0)} | ❌ باخت: {closedToday.Count(s => s.TradeR < 0)} | ➖ سربه‌سر: {closedToday.Count(s => s.TradeR == 0)} | ⏳ باز: {today.Count(s => s.IsOpen && !s.IsDoneForTrader)}");
+            var rSum = counted.Sum(s => s.TradeR!.Value);
             sb.AppendLine($"💵 نتیجهٔ امروز: <b>{rSum.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R</b> ({Signed(r.TodayPnl)})");
         }
         sb.AppendLine();

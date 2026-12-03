@@ -43,6 +43,9 @@ builder.Services.AddSingleton<SignalStore>();
 builder.Services.AddSingleton<MarketState>();
 builder.Services.AddSingleton<BacktestService>();
 builder.Services.AddSingleton<ReportService>();
+builder.Services.AddSingleton<UptimeService>();
+builder.Services.AddSingleton<SubscriberStore>();
+builder.Services.AddSingleton<SubscriberBot>();
 builder.Services.AddSingleton<ChartService>();
 builder.Services.AddSingleton<SignalWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SignalWorker>());
@@ -129,6 +132,61 @@ api.MapPost("/signals/{id:long}/taken", (long id, string? value, SignalStore sto
     sig.Taken = value switch { "true" => true, "false" => false, _ => null };
     store.Update(sig);
     return Results.Ok(sig);
+});
+
+api.MapGet("/analytics", (SignalStore store) => Analytics.Build(store.GetAll()));
+
+// ---- Selling signals (admin) ----
+api.MapGet("/sales", (SubscriberStore subs) =>
+{
+    var now = DateTime.UtcNow;
+    var users = subs.All();
+    var payments = subs.Payments();
+    var paid = payments.Where(p => p.Status == "paid").ToList();
+    return new
+    {
+        settings = subs.Sales,
+        users = users.Count,
+        active = users.Count(u => !u.Gone && !u.Blocked),
+        vip = users.Count(u => u.IsVip(now)),
+        withCredits = users.Count(u => u.Credits > 0),
+        stars = paid.Sum(p => p.Stars),
+        usd = paid.Sum(p => p.Usd),
+        subscribers = users.OrderByDescending(u => u.LastSeenUtc).Take(200)
+            .Select(u => new { u.ChatId, u.Display, u.Credits, u.VipUntilUtc, u.Unlimited, u.Blocked, u.Gone, u.SignalsReceived, u.StarsPaid, u.UsdPaid, u.JoinedUtc }),
+        payments = payments.OrderByDescending(p => p.CreatedUtc).Take(100)
+            .Select(p => new { p.Id, p.ChatId, user = subs.Get(p.ChatId)?.Display, p.Method, p.PackageId, p.Stars, p.Usd, p.Reference, p.Status, p.CreatedUtc }),
+    };
+});
+
+api.MapPost("/sales/settings", (SalesSettings body, SubscriberStore subs) =>
+    subs.UpdateSales(body) is { } error ? Results.BadRequest(new { error }) : Results.Ok(subs.Sales));
+
+static IResult Plain(string text) =>
+    text.StartsWith('❌') ? Results.BadRequest(new { error = System.Text.RegularExpressions.Regex.Replace(text, "<.*?>", "") })
+                         : Results.Ok(new { message = System.Text.RegularExpressions.Regex.Replace(text, "<.*?>", "") });
+
+api.MapPost("/sales/give", async (string who, string what, SubscriberBot bot, CancellationToken ct) => Plain(await bot.GiveAsync(who, what, ct)));
+api.MapPost("/sales/take", (string who, string what, SubscriberBot bot) => Plain(bot.Take(who, what)));
+api.MapPost("/sales/block", (string who, bool value, SubscriberBot bot) => Plain(bot.SetBlocked(who, value)));
+api.MapPost("/sales/payments/{id}", async (string id, bool approve, SubscriberBot bot, CancellationToken ct) =>
+    Plain(await bot.DecideCryptoAsync(id, approve, ct)));
+
+api.MapGet("/export.csv", (SignalStore store) =>
+    Results.File(TelegramBot.ExportCsv(store.GetAll()), "text/csv", $"goldsignal-{DateTime.UtcNow:yyyy-MM-dd}.csv"));
+
+// Your own close price for a trade (your broker's price).
+api.MapPost("/signals/{id:long}/close", (long id, string price, ReportService reports) =>
+{
+    if (!TelegramBot.TryPrice(price, out var p)) return Results.BadRequest(new { error = "price" });
+    var (text, sig) = reports.RecordClose(id, p, DateTime.UtcNow);
+    return sig is null ? Results.BadRequest(new { error = System.Text.RegularExpressions.Regex.Replace(text, "<.*?>", "") }) : Results.Ok(sig);
+});
+
+api.MapDelete("/signals/{id:long}/close", (long id, ReportService reports, SignalStore store) =>
+{
+    reports.UndoClose(id);
+    return store.Get(id) is { } sig ? Results.Ok(sig) : Results.NotFound();
 });
 
 api.MapGet("/risk", (BotSettings settings, ReportService reports) =>

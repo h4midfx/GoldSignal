@@ -17,10 +17,18 @@ const T = {
     backtestRun: "اجرای بک‌تست", btDownload: "⏳ دانلود تاریخچهٔ قیمت…", btReplay: "⏳ در حال امتحان: {p}٪", btNone: "هنوز بک‌تست اجرا نشده.",
     btDone: "آخرین اجرا: {t}", btPeriod: "دوره", btSignals: "سیگنال", btClosed: "بسته", btWinRate: "درصد برد", btTotalR: "مجموع R",
     btAvgR: "میانگین R", btPf: "Profit factor", btMaxDd: "بیشترین افت (R)", btStreak: "باخت پشت سر هم", btExpired: "منقضی / لغو",
+    anTitle: "تحلیل نتایج واقعی", anExport: "📤 دانلود همهٔ سیگنال‌ها (CSV / Excel)",
+    anNone: "هنوز سیگنال واقعی بسته نشده. بعد از چند معامله اینجا معلوم می‌شود کدام سشن، جهت و امتیاز بهتر کار می‌کند.",
+    anSummary: "{n} سیگنال بسته‌شده.", anFew: "تعداد هنوز کم است؛ این اعداد بیشتر شانس است تا قاعده.",
+    anMine: "معامله‌های شما: {n}، مجموع {r}R.", anVsBot: "بستن دستی شما در {n} معامله نسبت به نقشهٔ ربات: {r}R.",
+    anSession: "سشن", anSide: "جهت", anScore: "امتیاز", anOrder: "نوع سفارش", anDay: "روز هفته",
+    an: { london: "کیل‌زون لندن", newyork: "کیل‌زون نیویورک", other: "وقت‌های دیگر", Buy: "خرید", Sell: "فروش", Market: "مارکت", Limit: "لیمیت",
+      Monday: "دوشنبه", Tuesday: "سه‌شنبه", Wednesday: "چهارشنبه", Thursday: "پنجشنبه", Friday: "جمعه", Sunday: "یکشنبه" },
     btMoney: "با ریسک فعلی ≈", equityCurve: "منحنی نتیجه (R)", byMonth: "ماه به ماه", trades: "معامله",
     took: "✅ گرفتم", skippedBtn: "❌ نگرفتم", journalQ: "ژورنال:", pnl: "سود/ضرر", lotsLbl: "حجم",
     loadingChart: "در حال بارگذاری…", chartError: "بارگذاری چارت ناموفق بود",
     totalMoney: "مجموع $", takenCount: "گرفته‌شده",
+    iClosed: "🔒 بستم", myClose: "بستن شما", myCloseAsk: "معاملهٔ #{id} را به چه قیمتی بستید؟ (قیمت چارت بروکر)", removeClose: "پاک کن", changeClose: "تغییر",
     liveScore: "📊 نتیجهٔ واقعی از {d}: {n} معامله، برد {w}٪، {r}R، میانگین {a}R — بک‌تست: برد {bw}٪، میانگین {ba}R.",
     liveFew: "هنوز معاملهٔ کافی نیست (حدود ۲۰ لازم است).",
     offsetTitle: "قیمت بروکر شما (FTMO، FundedNext …)", offsetNote: "قیمت این برنامه با چارت بروکر شما کمی فرق دارد. قیمت فعلی طلا را از چارت بروکر بنویسید و «حساب کن» را بزنید، بعد ذخیره کنید. همهٔ سیگنال‌ها، حد ضرر، حد سود و چارت به قیمت بروکر شما جابه‌جا می‌شوند.",
@@ -28,6 +36,15 @@ const T = {
     title: "سیگنال طلا",
     tzKabul: "وقت کابل", tzBerlin: "وقت آلمان",
     demoBanner: "🧪 حالت دمو: قیمت‌ها ساختگی هستند. با این سیگنال‌ها معامله نکنید. برای قیمت واقعی، کلید Twelve Data را تنظیم کنید.",
+    tabSales: "💎 فروش", salesTitle: "فروش سیگنال", salesSettings: "تنظیمات", salesEnabled: "فروش روشن (خاموش = همه رایگان)",
+    salesTrial: "سیگنال آزمایشی رایگان برای کاربر جدید", salesWallet: "آدرس کیف پول USDT (خالی = بدون کریپتو)", salesNetwork: "شبکه",
+    salesSupport: "پشتیبانی (@name)", salesPackages: "بسته‌ها", salesAddPack: "+ بسته", salesGive: "هدیه / دسترسی رایگان",
+    salesWho: "کاربر (@username یا شمارهٔ چت)", salesWhat: "چه چیزی (10 = سیگنال، 30d = روز VIP، unlimited)", salesGiveBtn: "🎁 بده",
+    salesTakeBtn: "پس بگیر", salesPayments: "پرداخت‌ها", salesUsers: "کاربران",
+    salesNote: "هر کسی که ربات را در تلگرام /start کند، سیگنال آزمایشی می‌گیرد و بعد می‌تواند با Stars یا USDT بخرد. پرداخت‌های کریپتو را بعد از چک کردن کیف پول تأیید کنید.",
+    sUsers: "کاربران", sActive: "فعال", sVip: "VIP", sWithCredits: "با سیگنال", sStars: "Stars", sUsd: "USDT",
+    pkId: "شناسه", pkTitle: "نام", pkSignals: "سیگنال", pkDays: "روز VIP", pkStars: "Stars", pkUsd: "USDT",
+    approve: "✅ تأیید", reject: "❌ رد", block: "مسدود", unblock: "آزاد", credits: "سیگنال", joined: "عضویت", paid: "پرداخت",
     tabSignals: "سیگنال‌ها", tabChart: "چارت", tabNews: "اخبار", tabSessions: "اوقات بازار", tabCalc: "محاسبهٔ لات",
     analysisNow: "تحلیل فعلی", buy: "خرید", sell: "فروش",
     nextCheck: "بررسی بعدی", lastRun: "آخرین بررسی",
@@ -89,10 +106,18 @@ const T = {
     backtestRun: "Run backtest", btDownload: "⏳ Downloading price history…", btReplay: "⏳ Testing: {p}%", btNone: "No backtest yet.",
     btDone: "Last run: {t}", btPeriod: "Period", btSignals: "Signals", btClosed: "Closed", btWinRate: "Win rate", btTotalR: "Total R",
     btAvgR: "Average R", btPf: "Profit factor", btMaxDd: "Max drawdown (R)", btStreak: "Losing streak", btExpired: "Expired / cancelled",
+    anTitle: "Real results analysis", anExport: "📤 Download all signals (CSV / Excel)",
+    anNone: "No real signal has closed yet. After a few trades this shows which session, side and score work best.",
+    anSummary: "{n} closed signals.", anFew: "Still few trades; these numbers are more luck than rule.",
+    anMine: "Your trades: {n}, total {r}R.", anVsBot: "Your own closes in {n} trades compared with the bot's plan: {r}R.",
+    anSession: "Session", anSide: "Side", anScore: "Score", anOrder: "Order type", anDay: "Weekday",
+    an: { london: "London killzone", newyork: "New York killzone", other: "Other times", Buy: "Buy", Sell: "Sell", Market: "Market", Limit: "Limit",
+      Monday: "Monday", Tuesday: "Tuesday", Wednesday: "Wednesday", Thursday: "Thursday", Friday: "Friday", Sunday: "Sunday" },
     btMoney: "At current risk ≈", equityCurve: "Equity curve (R)", byMonth: "By month", trades: "trades",
     took: "✅ Took it", skippedBtn: "❌ Skipped", journalQ: "Journal:", pnl: "P/L", lotsLbl: "Size",
     loadingChart: "Loading…", chartError: "Could not load the chart",
     totalMoney: "Total $", takenCount: "Taken",
+    iClosed: "🔒 I closed it", myClose: "Your close", myCloseAsk: "At which price did you close #{id}? (your broker's chart)", removeClose: "Remove", changeClose: "Change",
     liveScore: "📊 Real results since {d}: {n} trades, {w}% won, {r}R, average {a}R — backtest: {bw}% won, average {ba}R.",
     liveFew: "Not enough trades yet (about 20 needed).",
     offsetTitle: "Your broker's price (FTMO, FundedNext …)", offsetNote: "This app's price differs a little from your broker's chart. Type the current gold price from your broker's chart, press Calculate, then Save. All signals, SL, TP and the chart are shifted to your broker's prices.",
@@ -100,6 +125,15 @@ const T = {
     title: "Gold Signals",
     tzKabul: "Kabul time", tzBerlin: "Germany time",
     demoBanner: "🧪 DEMO MODE: prices are made up. Do not trade these signals. Set a Twelve Data key for real prices.",
+    tabSales: "💎 Sales", salesTitle: "Selling signals", salesSettings: "Settings", salesEnabled: "Selling on (off = everything free)",
+    salesTrial: "Free test signals for new users", salesWallet: "USDT wallet address (empty = no crypto)", salesNetwork: "Network",
+    salesSupport: "Support (@name)", salesPackages: "Packages", salesAddPack: "+ Package", salesGive: "Gift / free access",
+    salesWho: "User (@username or chat ID)", salesWhat: "What (10 = signals, 30d = VIP days, unlimited)", salesGiveBtn: "🎁 Give",
+    salesTakeBtn: "Take back", salesPayments: "Payments", salesUsers: "Users",
+    salesNote: "Anyone who sends /start to the bot in Telegram gets test signals and can then buy with Stars or USDT. Approve crypto payments after checking your wallet.",
+    sUsers: "Users", sActive: "Active", sVip: "VIP", sWithCredits: "With signals", sStars: "Stars", sUsd: "USDT",
+    pkId: "ID", pkTitle: "Name", pkSignals: "Signals", pkDays: "VIP days", pkStars: "Stars", pkUsd: "USDT",
+    approve: "✅ Approve", reject: "❌ Reject", block: "Block", unblock: "Unblock", credits: "Signals", joined: "Joined", paid: "Paid",
     tabSignals: "Signals", tabChart: "Chart", tabNews: "News", tabSessions: "Market hours", tabCalc: "Lot calculator",
     analysisNow: "Current analysis", buy: "Buy", sell: "Sell",
     nextCheck: "Next check", lastRun: "Last check",
@@ -193,6 +227,7 @@ document.querySelectorAll(".tab").forEach((b) => b.onclick = () => {
   if (activeTab === "chart") loadChart();
   if (activeTab === "risk") loadRisk();
   if (activeTab === "backtest") loadBacktest();
+  if (activeTab === "sales") loadSales();
 });
 
 // ---------- Data ----------
@@ -287,6 +322,7 @@ function renderSignals() {
     if (s.resultR != null) label += ` · <span class="ltr">${s.resultR > 0 ? "+" : ""}${s.resultR}R</span>`;
     const tp = (n, v) => `<dt>${t("tp")} ${n}</dt><dd class="ltr ${s.tpHit >= n ? "hit" : ""}">${price(v)}${s.tpHit >= n ? " ✓" : ""}</dd>`;
     const reasons = s.reasons.map((r) => `<li>${esc(t("reasons." + r))}</li>`).join("");
+    const myR = s.myResultR;
     const closeNote = s.closeReason ? `<div class="muted small">${esc(t("close." + s.closeReason))}</div>` : "";
     const nextStep = !isOpen ? "" : `<div class="next-step">👉 ${
       s.status === "Pending" ? fill(t("nextEntry"), { p: price(s.entry) })
@@ -309,10 +345,13 @@ function renderSignals() {
       <div class="score"><span style="width:${s.score}%"></span></div>
       ${nextStep}
       ${s.lots != null ? `<div class="muted small">${t("lotsLbl")}: <span class="ltr">${s.lots.toFixed(2)} lot · $${(s.riskMoney ?? 0).toFixed(2)}</span></div>` : ""}
-      ${s.resultR != null && s.riskMoney != null && s.taken !== false ? `<div class="muted small">${t("pnl")}: <span class="ltr ${s.resultR > 0 ? "up" : s.resultR < 0 ? "down" : ""}">${(s.resultR * s.riskMoney).toFixed(2)}$</span></div>` : ""}
+      ${myR == null && s.resultR != null && s.riskMoney != null && s.taken !== false ? `<div class="muted small">${t("pnl")}: <span class="ltr ${s.resultR > 0 ? "up" : s.resultR < 0 ? "down" : ""}">${(s.resultR * s.riskMoney).toFixed(2)}$</span></div>` : ""}
+      ${myR != null ? `<div class="my-close small">🔒 ${t("myClose")}: <span class="ltr">${price(s.myClosePrice)} · <b class="${myR > 0 ? "up" : myR < 0 ? "down" : ""}">${myR > 0 ? "+" : ""}${myR}R</b>${s.riskMoney != null ? ` · ${(myR * s.riskMoney).toFixed(2)}$` : ""}</span>
+        <button data-close="${s.id}">${t("changeClose")}</button><button data-unclose="${s.id}">${t("removeClose")}</button></div>` : ""}
       <div class="journal"><span class="muted small">${t("journalQ")}</span>
         <button class="take ${s.taken === true ? "on" : ""}" data-journal="${s.id}" data-value="${s.taken === true ? "none" : "true"}">${t("took")}</button>
         <button class="skip ${s.taken === false ? "on" : ""}" data-journal="${s.id}" data-value="${s.taken === false ? "none" : "false"}">${t("skippedBtn")}</button>
+        ${myR == null && s.taken !== false && !s.isDemo && ["Active", "Closed", "Pending"].includes(s.status) ? `<button class="close-btn" data-close="${s.id}">${t("iClosed")}</button>` : ""}
       </div>
       <ul class="reasons">${reasons}</ul>
       ${closeNote}
@@ -554,6 +593,20 @@ document.addEventListener("click", async (e) => {
   loadSignals();
 });
 
+// ---------- Your own close price ----------
+document.addEventListener("click", async (e) => {
+  const c = e.target.closest("[data-close]"), u = e.target.closest("[data-unclose]");
+  if (c) {
+    const value = prompt(fill(t("myCloseAsk"), { id: c.dataset.close }));
+    if (!value) return;
+    const res = await fetch(`/api/signals/${c.dataset.close}/close?price=${encodeURIComponent(value.trim())}`, { method: "POST" });
+    if (!res.ok) { const err = await res.json().catch(() => ({})); alert(err.error || "Error"); return; }
+  } else if (u) {
+    await fetch(`/api/signals/${u.dataset.unclose}/close`, { method: "DELETE" });
+  } else return;
+  loadSignals();
+});
+
 // ---------- Risk ----------
 let riskData = null;
 async function loadRisk() {
@@ -611,8 +664,29 @@ $("o-calc").onclick = () => {
 
 // ---------- Backtest ----------
 let btData = null, btChart = null, btSeries = null, btTimer = null;
+async function loadAnalytics() {
+  let a;
+  try { a = await api("analytics"); } catch { return; }
+  const sign = (v) => (v > 0 ? "+" : "") + v;
+  const label = (k) => (T[lang].an && T[lang].an[k]) || k;
+  let summary = a.trades ? fill(t("anSummary"), { n: a.trades }) + (a.trades < 30 ? " " + t("anFew") : "") : t("anNone");
+  if (a.myTrades) summary += " " + fill(t("anMine"), { n: a.myTrades, r: sign(a.myTotalR) });
+  if (a.comparedTrades) summary += " " + fill(t("anVsBot"), { n: a.comparedTrades, r: sign(a.myMinusBotR) });
+  $("an-summary").textContent = summary;
+  const all = [...a.bySession, ...a.bySide, ...a.byScore, ...a.byOrderType, ...a.byWeekday];
+  const maxAbs = Math.max(1, ...all.map((g) => Math.abs(g.totalR)));
+  const block = (title, rows) => !rows.length ? "" : `<h3 class="small">${title}</h3>` + rows.map((g) => `<div class="month-row">
+      <span>${esc(label(g.key))}</span>
+      <div><div class="mbar" style="width:${Math.abs(g.totalR) / maxAbs * 100}%; background:${g.totalR >= 0 ? "var(--buy)" : "var(--sell)"}"></div>
+        <span class="muted small">${g.trades} ${t("trades")} · ${g.winRate}%</span></div>
+      <b class="ltr ${g.totalR >= 0 ? "up" : "down"}">${sign(g.totalR)}R</b></div>`).join("");
+  $("an-groups").innerHTML = block(t("anSession"), a.bySession) + block(t("anSide"), a.bySide) + block(t("anScore"), a.byScore) +
+    block(t("anOrder"), a.byOrderType) + block(t("anDay"), a.byWeekday);
+}
+
 async function loadBacktest() {
   if (!riskData) loadRisk();
+  loadAnalytics();
   try { btData = await api("backtest"); } catch { return; }
   renderBacktest();
   clearTimeout(btTimer);
@@ -679,3 +753,65 @@ setInterval(loadSignals, 60000);
 setInterval(loadSessions, 60000);
 setInterval(loadNews, 300000);
 setInterval(() => { if (activeTab === "chart") loadChart(); }, 60000);
+
+// ---------- Sales (selling signals) ----------
+let salesData = null;
+async function loadSales() {
+  try { salesData = await api("sales"); } catch { return; }
+  const d = salesData, st = d.settings;
+  const cell = (label, value) => `<div><small>${label}</small><b class="ltr">${value}</b></div>`;
+  $("sales-stats").innerHTML = cell(t("sUsers"), d.users) + cell(t("sActive"), d.active) + cell(t("sVip"), d.vip) +
+    cell(t("sWithCredits"), d.withCredits) + cell(t("sStars"), "⭐ " + d.stars) + cell(t("sUsd"), d.usd.toFixed(2));
+  $("s-enabled").checked = st.enabled; $("s-trial").value = st.trialSignals; $("s-wallet").value = st.cryptoWallet;
+  $("s-network").value = st.cryptoNetwork; $("s-support").value = st.supportContact;
+  renderPackages(st.packages);
+  $("s-payments").innerHTML = !d.payments.length ? `<p class="muted small">—</p>` : `<table class="tbl"><tr><th>#</th><th></th><th></th><th></th><th></th><th></th><th></th></tr>` +
+    d.payments.map((p) => `<tr><td class="ltr">${esc(p.id)}</td><td>${esc(p.user || String(p.chatId))}</td><td>${esc(p.method)} · ${esc(p.packageId)}</td>
+      <td class="ltr">${p.stars ? "⭐" + p.stars : ""}${p.usd ? " " + p.usd + " USDT" : ""}</td><td class="ltr small">${esc(p.reference || "")}</td>
+      <td>${esc(p.status)}</td><td>${p.status === "pending" ? `<button data-pay="${p.id}" data-ok="true">${t("approve")}</button> <button data-pay="${p.id}" data-ok="false">${t("reject")}</button>` : fmtDateTime(p.createdUtc)}</td></tr>`).join("") + `</table>`;
+  const now = Date.now();
+  $("s-users").innerHTML = !d.subscribers.length ? `<p class="muted small">—</p>` : `<table class="tbl"><tr><th></th><th>ID</th><th>${t("credits")}</th><th>VIP</th><th>${t("paid")}</th><th>${t("joined")}</th><th></th></tr>` +
+    d.subscribers.map((u) => `<tr><td>${u.blocked ? "⛔ " : u.gone ? "💤 " : ""}${esc(u.display)}</td><td class="ltr">${u.chatId}</td><td class="ltr">${u.credits}</td>
+      <td>${u.unlimited ? "♾" : u.vipUntilUtc && new Date(u.vipUntilUtc).getTime() > now ? fmtDateTime(u.vipUntilUtc) : "—"}</td>
+      <td class="ltr">${u.starsPaid ? "⭐" + u.starsPaid : ""} ${u.usdPaid ? u.usdPaid + "$" : ""}</td><td>${fmtDateTime(u.joinedUtc)}</td>
+      <td><button data-block="${u.chatId}" data-value="${!u.blocked}">${u.blocked ? t("unblock") : t("block")}</button></td></tr>`).join("") + `</table>`;
+}
+function renderPackages(packages) {
+  $("s-packages").innerHTML = `<table class="tbl"><tr><th>${t("pkId")}</th><th>${t("pkTitle")}</th><th>${t("pkSignals")}</th><th>${t("pkDays")}</th><th>${t("pkStars")}</th><th>${t("pkUsd")}</th><th></th></tr>` +
+    packages.map((p) => `<tr class="pk"><td><input class="ltr" data-f="id" value="${esc(p.id)}" size="5"></td><td><input data-f="title" value="${esc(p.title)}" size="14"></td>
+      <td><input type="number" data-f="signals" value="${p.signals}" min="0" style="width:60px"></td><td><input type="number" data-f="days" value="${p.days}" min="0" style="width:60px"></td>
+      <td><input type="number" data-f="stars" value="${p.stars}" min="0" style="width:70px"></td><td><input type="number" data-f="cryptoUsd" value="${p.cryptoUsd}" min="0" step="0.5" style="width:70px"></td>
+      <td><button data-delpack>✕</button></td></tr>`).join("") + `</table>`;
+}
+function readPackages() {
+  return [...document.querySelectorAll("#s-packages tr.pk")].map((tr) => {
+    const v = (f) => tr.querySelector(`[data-f="${f}"]`).value;
+    return { id: v("id").trim(), title: v("title").trim(), signals: +v("signals") || 0, days: +v("days") || 0, stars: +v("stars") || 0, cryptoUsd: +v("cryptoUsd") || 0 };
+  });
+}
+$("s-addpack").onclick = () => renderPackages([...readPackages(), { id: "new", title: "", signals: 10, days: 0, stars: 250, cryptoUsd: 10 }]);
+$("s-save").onclick = async () => {
+  const body = { enabled: $("s-enabled").checked, trialSignals: +$("s-trial").value || 0, cryptoWallet: $("s-wallet").value.trim(),
+    cryptoNetwork: $("s-network").value.trim(), supportContact: $("s-support").value.trim(), packages: readPackages() };
+  const r = await fetch("/api/sales/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const j = await r.json();
+  $("s-msg").textContent = r.ok ? t("saved") : "❌ " + j.error;
+  if (r.ok) loadSales();
+};
+async function giveOrTake(kind) {
+  const r = await fetch(`/api/sales/${kind}?who=${encodeURIComponent($("g-who").value.trim())}&what=${encodeURIComponent($("g-what").value.trim())}`, { method: "POST" });
+  const j = await r.json();
+  $("g-msg").textContent = r.ok ? j.message : "❌ " + j.error;
+  loadSales();
+}
+$("g-give").onclick = () => giveOrTake("give");
+$("g-take").onclick = () => giveOrTake("take");
+document.addEventListener("click", async (e) => {
+  const del = e.target.closest("[data-delpack]");
+  if (del) { del.closest("tr").remove(); return; }
+  const pay = e.target.closest("[data-pay]"), blk = e.target.closest("[data-block]");
+  if (pay) await fetch(`/api/sales/payments/${pay.dataset.pay}?approve=${pay.dataset.ok}`, { method: "POST" });
+  else if (blk) await fetch(`/api/sales/block?who=${blk.dataset.block}&value=${blk.dataset.value}`, { method: "POST" });
+  else return;
+  loadSales();
+});

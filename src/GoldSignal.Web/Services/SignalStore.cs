@@ -75,6 +75,17 @@ public sealed class SignalStore
         cmd.ExecuteNonQuery();
     }
 
+    /// <summary>Writes a consistent copy of the database to <paramref name="path"/> (safe while the bot is running).</summary>
+    public void BackupTo(string path)
+    {
+        if (File.Exists(path)) File.Delete(path);
+        using var db = Open();
+        using var cmd = db.CreateCommand();
+        cmd.CommandText = "VACUUM INTO $path";
+        cmd.Parameters.AddWithValue("$path", path);
+        cmd.ExecuteNonQuery();
+    }
+
     public List<Signal> GetOpen() => Query("SELECT json FROM signals WHERE is_open = 1 ORDER BY id");
 
     public List<Signal> GetRecent(int limit) => Query("SELECT json FROM signals ORDER BY id DESC LIMIT " + Math.Clamp(limit, 1, 1000));

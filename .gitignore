@@ -5,3 +5,4 @@ obj/
 data/
 appsettings.Local.json
 .claude/
+publish/

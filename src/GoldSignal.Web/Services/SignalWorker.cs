@@ -27,6 +27,8 @@ public sealed class SignalWorker(
     MarketState state,
     ReportService reports,
     BotSettings botSettings,
+    UptimeService uptime,
+    SubscriberBot subscribers,
     IOptions<AppOptions> options,
     ILogger<SignalWorker> log) : BackgroundService
 {
@@ -58,6 +60,9 @@ public sealed class SignalWorker(
         {
             var settings = options.Value.Signals;
             var now = DateTime.UtcNow;
+            if (uptime.StartupMessage(now) is { } offline) await telegram.SendTextAsync(offline, ct);
+            uptime.Beat(now);
+            uptime.DailyBackup(now);
             var events = await news.GetEventsAsync(ct);
             var candles = await provider.GetM15Async(1500, ct);
             await CheckHealthAsync(now, IsStale(candles, now) ? "STALE" : null, ct);
@@ -71,7 +76,10 @@ public sealed class SignalWorker(
                 if (!changed) continue;
                 store.Update(sig);
                 if (TelegramNotifier.DescribeChange(oldStatus, oldTp, sig) is { } text)
+                {
                     await telegram.SendUpdateAsync(sig, text, ct);
+                    await subscribers.BroadcastUpdateAsync(sig, text, ct);
+                }
             }
 
             // Reminder before high-impact USD news (the check runs every 15 minutes, so the window is 16).
@@ -114,10 +122,11 @@ public sealed class SignalWorker(
                     {
                         log.LogInformation("New {Side} {Type} signal #{Id} at {Entry} (score {Score})",
                             signal.Side, signal.OrderType, signal.Entry, signal.Score, signal.Id);
+                        byte[] png = [];
                         try
                         {
                             var overview = SmcOverview.Build(candles, now, settings.SwingStrength, settings.ProtectedStructure);
-                            var png = ChartImage.Render(candles, signal, overview);
+                            png = ChartImage.Render(candles, signal, overview);
                             await telegram.SendPhotoAsync(png, $"XAUUSD {(signal.Side == Side.Buy ? "BUY" : "SELL")} #{signal.Id}", ct);
                         }
                         catch (Exception ex) when (ex is not OperationCanceledException)
@@ -125,6 +134,8 @@ public sealed class SignalWorker(
                             log.LogWarning(ex, "Could not draw the signal chart");
                         }
                         await telegram.SendNewSignalAsync(signal, ct);
+                        signal.SentTo = await subscribers.BroadcastSignalAsync(signal, png, ct);
+                        if (signal.SentTo.Count > 0) store.Update(signal);
                     }
                 }
             }

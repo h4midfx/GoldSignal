@@ -162,6 +162,9 @@ main { padding: 18px 20px 40px; max-width: 1200px; margin: 0 auto; }
 .journal { display: flex; gap: 6px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
 .journal button { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; }
 .journal button.on.take { background: #0f3330; border-color: var(--buy); color: var(--buy); }
+.journal button.close-btn { border-color: var(--warn, #d4af37); }
+.my-close { margin-top: 6px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.my-close button { font: inherit; font-size: 11px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; }
 .journal button.on.skip { background: #3b1414; border-color: var(--sell); color: var(--sell); }
 .meter { margin: 6px 0 12px; }
 .meter .bar { height: 10px; border-radius: 5px; background: var(--panel-2); overflow: hidden; }
@@ -173,3 +176,10 @@ main { padding: 18px 20px 40px; max-width: 1200px; margin: 0 auto; }
 .month-row { display: grid; grid-template-columns: 90px 1fr 80px; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 6px; }
 .month-row:nth-child(odd) { background: var(--panel-2); }
 .month-row .mbar { height: 8px; border-radius: 4px; }
+
+.table-wrap { overflow-x: auto; }
+.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+.tbl th, .tbl td { padding: 5px 6px; border-bottom: 1px solid var(--line); text-align: start; vertical-align: middle; }
+.tbl input { font: inherit; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; }
+.tbl button, .small-btn { font: inherit; font-size: 12px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; }
+.form input[type="checkbox"] { width: auto; height: 18px; justify-self: start; }

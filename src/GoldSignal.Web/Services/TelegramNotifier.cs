@@ -79,6 +79,28 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
                 new { text = "✅ گرفتم", callback_data = $"take:{id}" },
                 new { text = "❌ نگرفتم", callback_data = $"skip:{id}" },
             },
+            new[] { new { text = CloseLabel, callback_data = $"close:{id}" } },
+        },
+    });
+
+    public const string CloseLabel = "🔒 بستم — قیمت را ثبت کن";
+
+    /// <summary>Only the "I closed it" button, under trade updates in your own chat.</summary>
+    public static string CloseButton(long id) => System.Text.Json.JsonSerializer.Serialize(new
+    {
+        inline_keyboard = new[] { new[] { new { text = CloseLabel, callback_data = $"close:{id}" } } },
+    });
+
+    /// <summary>Shown after your close is saved: change the price, or remove it.</summary>
+    public static string ClosedButtons(long id) => System.Text.Json.JsonSerializer.Serialize(new
+    {
+        inline_keyboard = new[]
+        {
+            new[]
+            {
+                new { text = "✏️ قیمت دیگر", callback_data = $"close:{id}" },
+                new { text = "↩️ پاک کن", callback_data = $"unclose:{id}" },
+            },
         },
     });
 
@@ -88,7 +110,8 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         inline_keyboard = new[]
         {
             new[] { new { text = taken ? "✅ گرفتم — ثبت شد (تغییر)" : "❌ نگرفتم — ثبت شد (تغییر)", callback_data = $"undo:{id}" } },
-        },
+            new[] { new { text = CloseLabel, callback_data = $"close:{id}" } },
+        }.Take(taken ? 2 : 1),
     });
 
     public Task SendTestAsync(CancellationToken ct) => SendAsync(
@@ -96,13 +119,21 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         "از این به بعد سیگنال‌های XAUUSD (تایم ۱۵ دقیقه، SMC) و آپدیت‌های معامله (حد سود، حد ضرر) اینجا فرستاده می‌شود.\n\n" +
         "⚠️ این مشورهٔ مالی نیست. اول روی حساب دمو امتحان کنید.", ct);
 
-    public async Task SendUpdateAsync(Signal s, string text, CancellationToken ct)
+    /// <summary>The text of a trade update (TP hit, SL, cancelled…), the same for you, the channel and subscribers.</summary>
+    public static string UpdateMessage(Signal s, string text)
     {
         var side = s.Side == Side.Buy ? "خرید" : "فروش";
         var demo = s.IsDemo ? "🧪 دمو — " : "";
         var result = s.ResultR is { } r ? $"\nنتیجه: {r.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R" : "";
-        var message = $"{demo}سیگنال #{s.Id} ({side} از {P(s.Entry)})\n{text}{result}";
-        await SendAsync(message, ct);
+        return $"{demo}سیگنال #{s.Id} ({side} از {P(s.Entry)})\n{text}{result}";
+    }
+
+    public async Task SendUpdateAsync(Signal s, string text, CancellationToken ct)
+    {
+        var message = UpdateMessage(s, text);
+        // In your own chat: a button to save your own close price, until you have.
+        await SendAsync(message, ct, s.Taken != false && s.MyResultR is null && !s.IsDemo && s.Status is SignalStatus.Active or SignalStatus.Closed
+            ? CloseButton(s.Id) : null);
         if (HasChannel) await SendAsync(message, ct, chatId: options.Value.TelegramChannelId);
     }
 
@@ -150,6 +181,29 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
     {
         if (!IsConfigured || png.Length == 0) return;
         await SendPhotoToAsync(options.Value.TelegramChatId, png, caption, ct);
+    }
+
+    /// <summary>Sends a file (the CSV export) to your own chat only.</summary>
+    public async Task SendPrivateDocumentAsync(byte[] content, string fileName, string caption, CancellationToken ct)
+    {
+        if (!IsConfigured) return;
+        var o = options.Value;
+        try
+        {
+            using var form = new MultipartFormDataContent
+            {
+                { new StringContent(o.TelegramChatId), "chat_id" },
+                { new StringContent(caption), "caption" },
+            };
+            form.Add(new ByteArrayContent(content), "document", fileName);
+            using var response = await http.PostAsync($"https://api.telegram.org/bot{o.TelegramBotToken}/sendDocument", form, ct);
+            if (!response.IsSuccessStatusCode)
+                log.LogWarning("Telegram sendDocument returned {Status}: {Body}", response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogWarning(ex, "Could not send the file");
+        }
     }
 
     private async Task SendPhotoToAsync(string chatId, byte[] png, string caption, CancellationToken ct)
@@ -200,5 +254,53 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
     }
 
     private static string P(double price) => WebUtility.HtmlEncode(price.ToString("0.00", CultureInfo.InvariantCulture));
+
+    /// <summary>The signal text without lot size or journal buttons (for the channel and for subscribers).</summary>
+    public string PublicSignalText(Signal s) => NewSignalText(s, forChannel: true);
+
+    /// <summary>Sends a message to any chat. Returns false when Telegram refused it (for example the user blocked the bot).</summary>
+    public async Task<bool> SendToAsync(long chatId, string html, CancellationToken ct, string? replyMarkupJson = null)
+    {
+        var result = await CallAsync("sendMessage", new Dictionary<string, object?>
+        {
+            ["chat_id"] = chatId, ["text"] = html, ["parse_mode"] = "HTML",
+            ["reply_markup"] = replyMarkupJson is null ? null : System.Text.Json.JsonDocument.Parse(replyMarkupJson).RootElement,
+        }, ct);
+        return result is not null;
+    }
+
+    public Task SendPhotoToChatAsync(long chatId, byte[] png, string caption, CancellationToken ct) =>
+        png.Length == 0 ? Task.CompletedTask : SendPhotoToAsync(chatId.ToString(CultureInfo.InvariantCulture), png, caption, ct);
+
+    /// <summary>
+    /// Calls any Telegram Bot API method with a JSON body. Returns the "result" element, or null on failure.
+    /// Used for payments (sendInvoice, answerPreCheckoutQuery, refundStarPayment).
+    /// </summary>
+    public async Task<System.Text.Json.JsonElement?> CallAsync(string method, object body, CancellationToken ct)
+    {
+        if (!IsConfigured) return null;
+        try
+        {
+            var json = System.Text.Json.JsonSerializer.Serialize(body, new System.Text.Json.JsonSerializerOptions
+            {
+                DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull,
+            });
+            using var content = new StringContent(json, Encoding.UTF8, "application/json");
+            using var response = await http.PostAsync($"https://api.telegram.org/bot{options.Value.TelegramBotToken}/{method}", content, ct);
+            var text = await response.Content.ReadAsStringAsync(ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                log.LogWarning("Telegram {Method} returned {Status}: {Body}", method, response.StatusCode, text);
+                return null;
+            }
+            using var doc = System.Text.Json.JsonDocument.Parse(text);
+            return doc.RootElement.GetProperty("result").Clone();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogWarning(ex, "Telegram {Method} failed", method);
+            return null;
+        }
+    }
 
 }

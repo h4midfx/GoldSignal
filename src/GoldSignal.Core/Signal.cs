@@ -44,7 +44,31 @@ public sealed class Signal
     /// <summary>Suggested position size in lots for <see cref="RiskMoney"/>.</summary>
     public double? Lots { get; set; }
 
+    /// <summary>Price at which the trader closed the trade themself (their broker's price), if they told the bot.</summary>
+    public double? MyClosePrice { get; set; }
+    public DateTime? MyClosedUtc { get; set; }
+    /// <summary>
+    /// The trader's own result in R: parts already closed at the TPs the bot saw hit, the rest at <see cref="MyClosePrice"/>.
+    /// <see cref="ResultR"/> stays the bot's result, so the strategy can still be compared with the backtest.
+    /// </summary>
+    public double? MyResultR { get; set; }
+
+    /// <summary>Telegram chat IDs of the subscribers who received this signal (they also get its TP/SL updates).</summary>
+    public List<long> SentTo { get; set; } = [];
+
     public bool IsOpen => Status is SignalStatus.Pending or SignalStatus.Active;
+
+    /// <summary>The result that counts for the trader's money: their own close if given, else the bot's.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public double? TradeR => MyResultR ?? (Status == SignalStatus.Closed ? ResultR : null);
+
+    /// <summary>True when the trade is over for the trader: closed by them, or closed by the bot.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsDoneForTrader => MyResultR is not null || (Status == SignalStatus.Closed && ResultR is not null);
+
+    /// <summary>When the trade ended for the trader.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTime? TradeClosedUtc => MyClosedUtc ?? ClosedUtc;
 }
 
 public sealed class SignalSettings
