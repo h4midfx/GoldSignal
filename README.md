@@ -229,3 +229,9 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **Two ways, both in `docs/DEPLOY.md`:** a free Cloudflare quick tunnel from this PC (`scripts/start-tunnel.ps1`: prints the address and sets `PublicUrl` by itself), or a 24/7 Linux server with one command (`scripts/deploy-server.ps1 -Server IP -Setup -Domain your.domain -CopySettings -CopyData`). The server gets a self-contained build (no .NET needed), a `goldsignal` service, https through Caddy and a firewall (`scripts/server-setup.sh`).
 - **Safe by default:** without `WebPassword`, the admin page only opens on this computer; visitors from the internet (directly, or through a tunnel or proxy) get "locked". The status page, the EA feed and subscriber pages stay public. After 10 wrong passwords in 15 minutes, that address must wait.
 - The bot understands proxy headers (Caddy, Cloudflare), so login cookies are https-only online. `PublicUrl` is read live, so a new tunnel address works without a restart.
+
+## Step 28 features (monthly invite race)
+- «🎁 دعوت دوستان / Invite friends» now also shows **this month's invite race**: the top 5 (names masked, e.g. `Ah***`; "you" for yourself) and your own place.
+- Ranked by invited friends who made their **first purchase** this month, then by friends who joined. Only buyers count for prizes, so fake accounts win nothing.
+- On the 1st of each month, places 1–3 get **10 / 5 / 3 free signals** automatically and a congratulations message; you get the result list. The first month after this update is not paid backwards.
+- 👑 → «🏆 جدول دعوت این ماه» (full names), «🏆 روشن / خاموش», «✏️ جایزه‌ها» (e.g. `10 5 3`; `/sales prizes …`).

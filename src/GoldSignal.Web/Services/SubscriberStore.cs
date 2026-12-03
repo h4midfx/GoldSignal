@@ -45,6 +45,11 @@ public sealed class SalesSettings
     public string SupportContact { get; set; } = "";
     /// <summary>Free signals for a user when a friend they invited makes a first payment (0 = no reward).</summary>
     public int ReferralBonus { get; set; } = 3;
+    /// <summary>Monthly invite race: the top inviters (by friends who bought) get these free signals on the 1st.</summary>
+    public bool Leaderboard { get; set; } = true;
+    public List<int> LeaderboardPrizes { get; set; } = [10, 5, 3];
+    /// <summary>The last month (yyyy-MM) whose prizes were given, so each month is paid once.</summary>
+    public string? LeaderboardPaidMonth { get; set; }
     /// <summary>
     /// When selling and a public channel is set: the channel gets only a short "new signal for members" post with a
     /// link to the bot, and the full levels once the trade is over. false = the channel gets every signal in full.
@@ -107,6 +112,8 @@ public sealed class Subscriber
     public long? ReferredBy { get; set; }
     /// <summary>True once the inviter got the reward for this user's first payment.</summary>
     public bool ReferralRewarded { get; set; }
+    /// <summary>When this (invited) user first paid: counts for their inviter in that month's race.</summary>
+    public DateTime? ReferralPaidUtc { get; set; }
     public int Referrals { get; set; }
     public int ReferralSignalsEarned { get; set; }
     public List<string> UsedPromos { get; set; } = [];
@@ -336,6 +343,7 @@ public sealed class SubscriberStore
             var inviter = _data.Subscribers.FirstOrDefault(x => x.ChatId == inviterId);
             var bonus = _data.Sales.ReferralBonus;
             buyer.ReferralRewarded = true;
+            buyer.ReferralPaidUtc = DateTime.UtcNow;
             if (inviter is null || bonus <= 0) { Save(); return null; }
             inviter.Credits += bonus;
             inviter.ReferralSignalsEarned += bonus;

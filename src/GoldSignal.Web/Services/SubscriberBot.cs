@@ -362,7 +362,62 @@ public sealed class SubscriberBot(
             "🎁 <b>Invite your friends</b>\n\n" +
             (bonus > 0 ? $"For every friend who joins with your link and makes a <b>first purchase</b>, you get <b>{bonus} free signals</b>.\n" : "") +
             "Your friends get free test signals too.\n\n" +
-            $"Your link:\n{link}\n\n👥 Invited: {s.Referrals} | 🎁 Reward signals so far: {s.ReferralSignalsEarned}");
+            $"Your link:\n{link}\n\n👥 Invited: {s.Referrals} | 🎁 Reward signals so far: {s.ReferralSignalsEarned}") + LeaderboardText(s, DateTime.UtcNow);
+    }
+
+    /// <summary>This month's invite race for the 🎁 Invite screen: top 5 (masked names) and the user's own place.</summary>
+    public string LeaderboardText(Subscriber me, DateTime nowUtc)
+    {
+        var sales = subs.Sales;
+        if (!sales.Leaderboard || sales.LeaderboardPrizes.Count == 0) return "";
+        var ranked = Leaderboard.Rank(subs.All(), nowUtc.Year, nowUtc.Month);
+        var lang = me.Lang;
+        var prizes = string.Join(" / ", sales.LeaderboardPrizes);
+        var sb = new StringBuilder(L(lang,
+            $"\n\n🏆 <b>مسابقهٔ دعوت این ماه</b>\nنفرات اول تا {sales.LeaderboardPrizes.Count} (بر اساس دوستانی که خرید کردند) روز اول ماه بعد {prizes} سیگنال رایگان می‌گیرند.\n",
+            $"\n\n🏆 <b>This month's invite race</b>\nPlaces 1–{sales.LeaderboardPrizes.Count} (by friends who bought) get {prizes} free signals on the 1st of next month.\n"));
+        if (ranked.Count == 0) sb.Append(L(lang, "هنوز کسی نیست — اولین نفر باشید!", "Nobody yet — be the first!"));
+        string[] medals = ["🥇", "🥈", "🥉", "4.", "5."];
+        for (var i = 0; i < Math.Min(5, ranked.Count); i++)
+        {
+            var r = ranked[i];
+            var who = r.ChatId == me.ChatId ? L(lang, "شما", "you") : Html(Leaderboard.Mask(r.Name));
+            sb.Append($"{medals[i]} {who} — {L(lang, $"{r.Paid} خرید، {r.Joined} عضو", $"{r.Paid} bought, {r.Joined} joined")}\n");
+        }
+        var mine = ranked.FindIndex(r => r.ChatId == me.ChatId);
+        if (mine >= 5) sb.Append(L(lang, $"…\nجای شما: {mine + 1}", $"…\nYour place: {mine + 1}"));
+        return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// On the first run of a new month: gives last month's prizes, tells the winners and the admin.
+    /// The first time ever it only remembers the month, so nothing is paid for the time before the race existed.
+    /// </summary>
+    public async Task PayLeaderboardAsync(DateTime nowUtc, CancellationToken ct)
+    {
+        var sales = subs.Sales;
+        var last = nowUtc.AddMonths(-1);
+        var key = last.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+        if (sales.LeaderboardPaidMonth == key) return;
+        var firstTime = sales.LeaderboardPaidMonth is null;
+        sales.LeaderboardPaidMonth = key;
+        subs.UpdateSales(sales);
+        if (firstTime || !sales.Leaderboard || !sales.Enabled) return;
+
+        var winners = Leaderboard.Winners(Leaderboard.Rank(subs.All(), last.Year, last.Month), sales.LeaderboardPrizes);
+        var report = new StringBuilder($"🏆 <b>مسابقهٔ دعوت {key}</b>\n");
+        if (winners.Count == 0) report.Append("برنده‌ای نبود (هیچ دوست دعوت‌شده‌ای خرید نکرد).");
+        for (var i = 0; i < winners.Count; i++)
+        {
+            var (row, prize) = winners[i];
+            if (subs.Change(row.ChatId, s => { s.Credits += prize; s.ReferralSignalsEarned += prize; }) is not { } u) continue;
+            report.Append($"{i + 1}. {Html(u.Display)} — {row.Paid} خرید → {prize} سیگنال\n");
+            await tg.SendToAsync(u.ChatId, L(u.Lang,
+                $"🏆 <b>تبریک! نفر {i + 1} مسابقهٔ دعوت ماه گذشته شدید</b> ({row.Paid} دوست خرید کردند).\n🎁 <b>{prize} سیگنال رایگان</b> به حساب شما اضافه شد.\n",
+                $"🏆 <b>Congratulations! You were #{i + 1} in last month's invite race</b> ({row.Paid} friends bought).\n🎁 <b>{prize} free signals</b> were added to your account.\n") + AccessLine(u), ct, Kb(u.Lang));
+        }
+        await tg.SendToAsync(AdminId, report.ToString(), ct);
+        log.LogInformation("Leaderboard {Month}: {Count} winners", key, winners.Count);
     }
 
     /// <summary>After a user's first payment, gives their inviter the bonus and tells both sides.</summary>
@@ -518,6 +573,7 @@ public sealed class SubscriberBot(
     /// <summary>Win-back messages and, on weekday mornings (08:00 bot time or later), the VIP summary. Each at most once.</summary>
     public async Task SendDailyMessagesAsync(DateTime nowUtc, IReadOnlyList<NewsEvent> events, CancellationToken ct)
     {
+        await PayLeaderboardAsync(nowUtc, ct);
         var sales = subs.Sales;
         if (!sales.Enabled) return;
         var users = subs.All().Where(u => u.ChatId != AdminId && !u.Blocked && !u.Gone).ToList();
@@ -904,8 +960,20 @@ public sealed class SubscriberBot(
             case "/broadcast": return parts.Length >= 2 ? await BroadcastTextAsync(t[(t.IndexOf(' ') + 1)..], ct) : "بنویسید: <code>/broadcast متن پیام</code>";
             case "/sales": return SalesCommand(parts);
             case "/promo": return PromoAdmin(parts);
+            case "/leaders": return LeadersAdmin(DateTime.UtcNow);
             default: return null;
         }
+    }
+
+    /// <summary>The admin's view of this month's race, with full names.</summary>
+    private string LeadersAdmin(DateTime nowUtc)
+    {
+        var ranked = Leaderboard.Rank(subs.All(), nowUtc.Year, nowUtc.Month);
+        var sb = new StringBuilder($"🏆 <b>مسابقهٔ دعوت {nowUtc:yyyy-MM}</b> (جایزه‌ها: {string.Join(" / ", subs.Sales.LeaderboardPrizes)})\n");
+        if (ranked.Count == 0) sb.Append("هنوز کسی دعوت نکرده.");
+        foreach (var (r, i) in ranked.Take(20).Select((r, i) => (r, i)))
+            sb.Append($"{i + 1}. {Html(r.Name)} (<code>{r.ChatId}</code>) — {r.Paid} خرید، {r.Joined} عضو\n");
+        return sb.ToString();
     }
 
     public string AdminSummary()
@@ -1049,6 +1117,12 @@ public sealed class SubscriberBot(
                 case "refund" when parts.Length == 3: s.RefundUntriggered = Switch(parts[2], s.RefundUntriggered); break;
                 case "winback" when parts.Length == 3: s.WinBack = Switch(parts[2], s.WinBack); break;
                 case "daily" when parts.Length == 3: s.VipDaily = Switch(parts[2], s.VipDaily); break;
+                case "leaderboard" when parts.Length == 3: s.Leaderboard = Switch(parts[2], s.Leaderboard); break;
+                case "prizes" when parts.Length >= 3:
+                    var prizes = parts.Skip(2).Select(p => int.TryParse(p, out var n) ? n : -1).ToList();
+                    if (prizes.Any(p => p is < 0 or > 1000) || prizes.Count > 10) { error = "جایزه‌ها: تا ۱۰ عدد بین ۰ و ۱۰۰۰، مثلاً prizes 10 5 3"; break; }
+                    s.LeaderboardPrizes = prizes;
+                    break;
                 case "referral" when parts.Length == 3 && int.TryParse(parts[2], out var bonus): s.ReferralBonus = bonus; break;
                 case "delpack" when parts.Length == 3: s.Packages.RemoveAll(p => p.Id == parts[2]); break;
                 case "pack" when parts.Length >= 6:
@@ -1083,6 +1157,7 @@ public sealed class SubscriberBot(
         sb.AppendLine($"برگشت سیگنال وقتی لیمیت باز نشد: <b>{OnOff(s.RefundUntriggered)}</b>");
         sb.AppendLine($"پیام «از وقتی سیگنال‌هایت تمام شد ربات چه کرد»: <b>{OnOff(s.WinBack)}</b>");
         sb.AppendLine($"خلاصهٔ صبح برای VIP: <b>{OnOff(s.VipDaily)}</b>");
+        sb.AppendLine($"🏆 مسابقهٔ دعوت ماهانه: <b>{OnOff(s.Leaderboard)}</b> — جایزه‌ها: {string.Join(" / ", s.LeaderboardPrizes)} سیگنال (<code>/sales prizes 10 5 3</code>)");
         sb.AppendLine("\n<b>بسته‌ها:</b>");
         foreach (var p in s.Packages)
             sb.AppendLine($"• <code>{Html(p.Id)}</code> {Html(p.Title)}: {PackageWhat(p)} — ⭐{p.Stars} · {p.CryptoUsd.ToString("0.##", CultureInfo.InvariantCulture)} USDT");

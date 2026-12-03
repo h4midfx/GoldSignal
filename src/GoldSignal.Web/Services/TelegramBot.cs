@@ -295,6 +295,7 @@ public sealed class TelegramBot(
         ["/refund"] = ("↩️ شناسهٔ پرداخت Stars برای برگرداندن؟", "charge id"),
         ["/promo add"] = ("🏷 کد جدید: <code>GOLD5 5 100</code> (کد، سیگنال یا 7d، تعداد نفر)", "GOLD5 5 100"),
         ["/promo del"] = ("🗑 کدام کد پاک شود؟", "GOLD5"),
+        ["/sales prizes"] = ("🏆 جایزهٔ نفر اول، دوم، سوم… (سیگنال رایگان) را بفرستید، مثلاً <code>10 5 3</code>:", "10 5 3"),
         ["/sales"] = ("✏️ چه چیزی تغییر کند؟ مثلاً <code>trial 5</code>، <code>on</code>، <code>off</code>، <code>wallet آدرس</code>، <code>support @name</code>، <code>referral 3</code>، <code>teaser on</code>", "trial 5"),
         ["/offset broker"] = ("💱 قیمت فعلی طلا روی چارت بروکر شما؟ (مثلاً 3667.20)", "3667.20"),
     };
@@ -360,6 +361,7 @@ public sealed class TelegramBot(
             new[] { B("📢 پیام به همه", "ask:/broadcast"), B("↩️ برگرداندن Stars", "ask:/refund") },
             new[] { B("🔁 برگشت سیگنال باز‌نشده", "cmd:/sales refund toggle"), B("📊 پیام برگشت مشتری", "cmd:/sales winback toggle") },
             new[] { B("☀️ خلاصهٔ صبح VIP", "cmd:/sales daily toggle"), B("📣 کانال: خبر / کامل", "cmd:/sales teaser toggle") },
+            new[] { B("🏆 جدول دعوت این ماه", "cmd:/leaders"), B("🏆 روشن / خاموش", "cmd:/sales leaderboard toggle"), B("✏️ جایزه‌ها", "ask:/sales prizes") },
         },
     });
 
