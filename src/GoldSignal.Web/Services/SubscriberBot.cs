@@ -23,6 +23,7 @@ public sealed class SubscriberBot(
     MarketState market,
     AutoTradeBot autoBot,
     PropBot propBot,
+    MyPage myPage,
     IOptions<AppOptions> options,
     ILogger<SubscriberBot> log)
 {
@@ -220,7 +221,11 @@ public sealed class SubscriberBot(
 
     private string Me(Subscriber s) => L(s.Lang,
         $"👤 <b>حساب شما</b>\n{AccessLine(s)}\n📈 سیگنال‌های گرفته‌شده: {s.SignalsReceived}\n🗓 عضو از: {settings.Date(s.JoinedUtc)}\n{LotLine(s)}",
-        $"👤 <b>Your account</b>\n{AccessLine(s)}\n📈 Signals received: {s.SignalsReceived}\n🗓 Member since: {settings.Date(s.JoinedUtc)}\n{LotLine(s)}");
+        $"👤 <b>Your account</b>\n{AccessLine(s)}\n📈 Signals received: {s.SignalsReceived}\n🗓 Member since: {settings.Date(s.JoinedUtc)}\n{LotLine(s)}") +
+        (myPage.LinkFor(s.ChatId) is { } link
+            ? L(s.Lang, $"\n\n🌐 <a href=\"{link}\">صفحهٔ شخصی من</a> (همهٔ سیگنال‌ها، نمودار، پراپ و ترید خودکار؛ لینک را به کسی ندهید)",
+                        $"\n\n🌐 <a href=\"{link}\">My private page</a> (all signals, chart, prop and auto trade; do not share the link)")
+            : "");
 
     private static string LotLine(Subscriber s) => s.AccountSize is { } size
         ? L(s.Lang, $"📦 حساب {size:0}$، ریسک {s.RiskPercent.ToString("0.##", CultureInfo.InvariantCulture)}٪ در هر معامله",
@@ -228,7 +233,11 @@ public sealed class SubscriberBot(
         : L(s.Lang, "📦 حجم لات شخصی خاموش است: /lot", "📦 Personal lot size is off: /lot");
 
     /// <summary>Ounces in one lot: 100 for gold, 5000 for silver (standard at most brokers).</summary>
-    public static double ContractSize(Signal s) => s.Symbol.StartsWith("XAG", StringComparison.OrdinalIgnoreCase) ? 5000 : 100;
+    public static double ContractSize(Signal s) =>
+        s.Symbol.StartsWith("XAG", StringComparison.OrdinalIgnoreCase) ? 5000 : IsCrypto(s) ? 1 : 100;
+
+    /// <summary>BTC/ETH…: 1 coin per lot at most brokers.</summary>
+    public static bool IsCrypto(Signal s) => s.Symbol.StartsWith("BTC", StringComparison.OrdinalIgnoreCase) || s.Symbol.StartsWith("ETH", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>The user's own lot size and money at risk for a signal, or nulls when no account size is set.</summary>
     public static (double? Lots, double? Risk) PersonalLots(Subscriber s, Signal signal, double? riskPct = null)

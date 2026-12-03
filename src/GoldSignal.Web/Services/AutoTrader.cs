@@ -157,6 +157,53 @@ public sealed class AutoTrader(
             if (await api.AccountInfoAsync(a.MetaApiId, ct) is { } info) PropBalances(a, info, nowUtc);
     }
 
+    /// <summary>
+    /// Every run while the market is open: is each connected account still online at its broker? After 2 bad checks
+    /// in a row (30 minutes) the owner is told once, with what to do; when it comes back they are told too.
+    /// An account MetaApi has undeployed is deployed again.
+    /// </summary>
+    public async Task CheckConnectionsAsync(DateTime nowUtc, CancellationToken ct)
+    {
+        if (!api.IsConfigured || !MarketClock.IsMarketOpen(nowUtc)) return; // brokers are often offline at the weekend
+        foreach (var a in accounts.All().Where(a => a.State == "ready" && a.Enabled))
+        {
+            var (state, connection) = await api.GetAccountAsync(a.MetaApiId, ct);
+            if (state is null) continue; // MetaApi itself did not answer: try again next run
+            if (state == "UNDEPLOYED") await api.DeployAsync(a.MetaApiId, ct);
+            var lang = Lang(a.ChatId);
+            var alert = ConnectionStep(a, state == "DEPLOYED" && connection == "CONNECTED");
+            accounts.Change(a.ChatId, x => { x.BadChecks = a.BadChecks; x.ConnectionAlerted = a.ConnectionAlerted; });
+            if (alert is null) continue;
+            await tg.SendToAsync(a.ChatId, alert switch
+            {
+                "down" => L(lang,
+                    $"🔌⚠️ <b>حساب MT5 شما ({a.Login}) به بروکر وصل نیست.</b>\nتا وصل نشود، ترید خودکار سیگنال‌ها را باز نمی‌کند و حد ضرر را جابه‌جا نمی‌کند.\n" +
+                    (connection == "DISCONNECTED_FROM_BROKER" ? "شاید رمز MT5 عوض شده یا سرور بروکر مشکل دارد. اگر رمز را عوض کرده‌اید: «🤖 ترید خودکار» → «🔌 قطع اتصال» و دوباره وصل کنید." : "دوباره امتحان می‌شود؛ اگر ادامه داشت، «🔌 قطع اتصال» و اتصال دوباره.") +
+                    "\n\n❗ پوزیشن‌های باز را خودتان در MT5 چک کنید.",
+                    $"🔌⚠️ <b>Your MT5 account ({a.Login}) is not connected to the broker.</b>\nUntil it is, auto trade will not open signals or move stops.\n" +
+                    (connection == "DISCONNECTED_FROM_BROKER" ? "Maybe the MT5 password changed or the broker's server has a problem. If you changed the password: «🤖 Auto trade» → «🔌 Disconnect» and connect again." : "It is retried; if it goes on, «🔌 Disconnect» and connect again.") +
+                    "\n\n❗ Check your open positions yourself in MT5."),
+                _ => L(lang, $"✅🔌 حساب MT5 شما ({a.Login}) دوباره وصل است. ترید خودکار ادامه دارد.", $"✅🔌 Your MT5 account ({a.Login}) is connected again. Auto trade goes on."),
+            }, ct);
+        }
+    }
+
+    /// <summary>Updates the bad-check count; returns "down" or "up" when the owner must be told, else null.</summary>
+    public static string? ConnectionStep(AutoAccount a, bool connected)
+    {
+        if (connected)
+        {
+            var wasDown = a.ConnectionAlerted;
+            a.BadChecks = 0;
+            a.ConnectionAlerted = false;
+            return wasDown ? "up" : null;
+        }
+        a.BadChecks++;
+        if (a.BadChecks < 2 || a.ConnectionAlerted) return null;
+        a.ConnectionAlerted = true;
+        return "down";
+    }
+
     /// <summary>Follows a signal's change on every account that traded it.</summary>
     public async Task OnUpdateAsync(Signal s, CancellationToken ct)
     {

@@ -75,7 +75,7 @@ public sealed class SignalWorker(
 
             // Other markets (silver…): their own prices; a failure there never stops gold.
             var markets = new Dictionary<string, IReadOnlyList<Candle>>(StringComparer.OrdinalIgnoreCase) { [MainSymbol] = candles };
-            foreach (var symbol in options.Value.ExtraSymbols.Where(s => !s.Equals(MainSymbol, StringComparison.OrdinalIgnoreCase)).Distinct())
+            foreach (var symbol in LiveExtra)
             {
                 try { markets[symbol] = await provider.GetM15Async(symbol, 1500, ct); }
                 catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Could not load prices for {Symbol}", symbol); }
@@ -130,6 +130,7 @@ public sealed class SignalWorker(
 
             await marketShadow.RunAsync(now, blackout, ct); // BTC…: recorded only, never sent
             await AutoTradeAsync(() => autoTrader.RefreshPropDayAsync(now, ct)); // prop daily-loss start balance
+            await AutoTradeAsync(() => autoTrader.CheckConnectionsAsync(now, ct)); // tell users when MT5 is offline
 
             if (botSettings.TryClaimDailyReport(now))
             {
@@ -167,11 +168,16 @@ public sealed class SignalWorker(
 
     /// <summary>The market a signal belongs to: its own symbol, or gold for anything that is not another configured market.</summary>
     private string MarketOf(Signal s) =>
-        options.Value.ExtraSymbols.FirstOrDefault(x => x.Equals(s.Symbol, StringComparison.OrdinalIgnoreCase)) ?? MainSymbol;
+        LiveExtra.FirstOrDefault(x => x.Equals(s.Symbol, StringComparison.OrdinalIgnoreCase)) ?? MainSymbol;
 
-    /// <summary>Ounces per lot: gold from the risk settings (usually 100), silver 5000.</summary>
+    /// <summary>Other live markets: ExtraSymbols from the settings plus the ones turned live in Telegram.</summary>
+    private List<string> LiveExtra => options.Value.ExtraSymbols.Concat(botSettings.LiveMarkets)
+        .Where(s => !s.Equals(MainSymbol, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+    /// <summary>Units per lot: gold from the risk settings (usually 100 oz), silver 5000 oz, BTC 1 coin.</summary>
     private double ContractSize(Signal s) =>
-        s.Symbol.StartsWith("XAG", StringComparison.OrdinalIgnoreCase) ? SubscriberBot.ContractSize(s) : botSettings.Risk.ContractSize;
+        s.Symbol.StartsWith("XAG", StringComparison.OrdinalIgnoreCase) || SubscriberBot.IsCrypto(s)
+            ? SubscriberBot.ContractSize(s) : botSettings.Risk.ContractSize;
 
     /// <summary>
     /// Sends a new setup of one market, unless that market already has an open signal (one at a time per market)

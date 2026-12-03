@@ -32,6 +32,7 @@ public sealed class BotSettings
         public int? ReportHour { get; set; }
         public string? LastReportDay { get; set; }
         public double? PriceOffset { get; set; }
+        public List<string>? LiveMarkets { get; set; }
     }
 
     private readonly string _path;
@@ -42,6 +43,7 @@ public sealed class BotSettings
     private int _reportHour;
     private string? _lastReportDay;
     private double _priceOffset;
+    private List<string> _liveMarkets = [];
 
     public BotSettings(IOptions<AppOptions> options)
     {
@@ -59,6 +61,21 @@ public sealed class BotSettings
         _reportHour = saved.ReportHour ?? 22;
         _lastReportDay = saved.LastReportDay;
         _priceOffset = saved.PriceOffset ?? 0;
+        _liveMarkets = saved.LiveMarkets ?? [];
+    }
+
+    /// <summary>Markets turned live from Telegram (e.g. BTC/USD after its shadow test), on top of ExtraSymbols.</summary>
+    public IReadOnlyList<string> LiveMarkets { get { lock (_lock) return [.. _liveMarkets]; } }
+
+    /// <summary>Turns a market live (signals are sent) or back to shadow (only recorded).</summary>
+    public void SetLive(string symbol, bool live)
+    {
+        lock (_lock)
+        {
+            _liveMarkets.RemoveAll(m => m.Equals(symbol, StringComparison.OrdinalIgnoreCase));
+            if (live) _liveMarkets.Add(symbol.ToUpperInvariant());
+            Save();
+        }
     }
 
     /// <summary>Added to every price so levels match the trader's broker (broker price − data price).</summary>
@@ -182,6 +199,7 @@ public sealed class BotSettings
             ReportHour = _reportHour,
             LastReportDay = _lastReportDay,
             PriceOffset = _priceOffset,
+            LiveMarkets = _liveMarkets,
         }, Json));
     }
 }

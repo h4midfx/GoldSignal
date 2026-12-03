@@ -457,7 +457,7 @@ public sealed class TelegramBot(
             ("/risk", _) or (_, BtnRisk) => (RiskCommand(t), Keyboard),
             ("/offset", _) => (OffsetCommand(t), Keyboard),
             ("/score", _) => (reports.ScoreText(), Keyboard),
-            ("/markets", _) => (marketShadow.Text(), Keyboard),
+            ("/markets", _) => marketShadow.Command(text),
             ("/week", _) => (reports.WeeklyReport(DateTime.UtcNow), Keyboard),
             ("/close", _) => CloseCommand(t),
             (_, BtnClose) => CloseCommand("/close"),

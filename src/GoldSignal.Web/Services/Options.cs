@@ -17,6 +17,8 @@ public sealed class AppOptions
     public List<string> ExtraSymbols { get; set; } = [];
     /// <summary>Markets that are only recorded (shadow), never sent: about 96 more price requests a day each. [] = off.</summary>
     public List<string> ShadowSymbols { get; set; } = ["BTC/USD"];
+    /// <summary>The address this bot is reachable at from the internet (e.g. https://gold.example.com); "" = local only, no subscriber pages.</summary>
+    public string PublicUrl { get; set; } = "";
     public string TelegramBotToken { get; set; } = "";
     public string TelegramChatId { get; set; } = "";
     /// <summary>

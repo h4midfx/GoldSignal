@@ -57,6 +57,7 @@ builder.Services.AddSingleton(sp => new AutoTradeStore(sp.GetRequiredService<IOp
 builder.Services.AddSingleton<AutoTrader>();
 builder.Services.AddSingleton<AutoTradeBot>();
 builder.Services.AddSingleton<PropBot>();
+builder.Services.AddSingleton<MyPage>();
 builder.Services.AddSingleton<ChartService>();
 builder.Services.AddSingleton<SignalWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SignalWorker>());
@@ -253,6 +254,9 @@ api.MapGet("/score", (ReportService reports) => reports.Score());
 api.MapGet("/sessions", () => MarketClock.Snapshot(DateTime.UtcNow));
 
 app.MapGet("/status", () => Results.Redirect("/status.html"));
+// A subscriber's private page (the long random key is the only access check; same answer for wrong and blocked keys).
+app.MapGet("/me/{key}", (string key, MyPage page) =>
+    page.Render(key, DateTime.UtcNow) is { } html ? Results.Content(html, "text/html; charset=utf-8") : Results.NotFound());
 
 // Feed for the MT5 copy-trading EA (mt5/GoldSignalCopier.mq5). Needs the X-EA-Key header; off while EaKey is empty.
 api.MapGet("/ea/signals", (HttpContext ctx, SignalStore store, IOptionsMonitor<AppOptions> o) =>

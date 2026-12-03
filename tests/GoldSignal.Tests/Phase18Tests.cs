@@ -70,7 +70,7 @@ public class Phase18Tests : IDisposable
     {
         var options = Options.Create(new AppOptions { DataFolder = _dir });
         var demo = new DemoCandleProvider(7, 60000);
-        var shadow = new MarketShadowService(demo, options, NullLogger<MarketShadowService>.Instance);
+        var shadow = new MarketShadowService(demo, new BotSettings(options), options, NullLogger<MarketShadowService>.Instance);
         Assert.Equal(["BTC/USD"], shadow.Symbols);
 
         var candles = demo.GetM15Async(3000, CancellationToken.None).Result;

@@ -45,9 +45,16 @@ public sealed class AutoAccount
     public double PropInitialBalance { get; set; }
     public double PropDayStartBalance { get; set; }
     public DateTime? PropDay { get; set; }
+    /// <summary>Checks in a row that found the account not connected to its broker, and whether the owner was told.</summary>
+    public int BadChecks { get; set; }
+    public bool ConnectionAlerted { get; set; }
 
     public bool CanTrade => State == "ready" && Enabled && (!IsReal || RealConfirmed);
-    public string SymbolFor(string market) => market.StartsWith("XAG", StringComparison.OrdinalIgnoreCase) ? SilverSymbol : GoldSymbol;
+    public string BtcSymbol { get; set; } = "BTCUSD";
+    public string SymbolFor(string market) =>
+        market.StartsWith("XAG", StringComparison.OrdinalIgnoreCase) ? SilverSymbol
+        : market.StartsWith("BTC", StringComparison.OrdinalIgnoreCase) ? BtcSymbol
+        : GoldSymbol;
 }
 
 /// <summary>Connected accounts, kept in data/autotrade.json (no passwords). Thread-safe.</summary>

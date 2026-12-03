@@ -76,9 +76,14 @@ public sealed class AutoTradeBot(
                 }
                 else await AskAsync(chatId, new Pending("risk"), L(lang, "❌ عددی بین ۰٫۱ و ۳ بفرستید (مثلاً 0.5):", "❌ Send a number between 0.1 and 3 (e.g. 0.5):"), "0.5", ct);
                 return true;
-            case "gsym" or "ssym":
+            case "gsym" or "ssym" or "bsym":
                 var symbol = text.Split(' ')[0];
-                accounts.Change(chatId, a => { if (p.Stage == "gsym") a.GoldSymbol = symbol; else a.SilverSymbol = symbol; });
+                accounts.Change(chatId, a =>
+                {
+                    if (p.Stage == "gsym") a.GoldSymbol = symbol;
+                    else if (p.Stage == "ssym") a.SilverSymbol = symbol;
+                    else a.BtcSymbol = symbol;
+                });
                 await ShowPanelAsync(chatId, ct, L(lang, $"✅ نماد ذخیره شد: <code>{Html(symbol)}</code>", $"✅ Symbol saved: <code>{Html(symbol)}</code>"));
                 return true;
             case "real":
@@ -131,10 +136,16 @@ public sealed class AutoTradeBot(
             case "risk" when account is not null:
                 await AskAsync(chatId, new Pending("risk"), L(lang, $"ریسک هر سیگنال به درصد حساب؟ (الان {account.RiskPercent}٪، پیشنهاد ۰٫۲۵ تا ۱)", $"Risk per signal in % of the account? (now {account.RiskPercent}%, suggested 0.25–1)"), "0.5", ct);
                 return "";
-            case "gsym" or "ssym" when account is not null:
+            case "gsym" or "ssym" or "bsym" when account is not null:
+                var (fa, en, example) = data switch
+                {
+                    "at:gsym" => ("طلا", "gold", "XAUUSD, XAUUSD.r, GOLD"),
+                    "at:ssym" => ("نقره", "silver", "XAGUSD"),
+                    _ => ("بیت‌کوین", "bitcoin", "BTCUSD, BTCUSD.r, Bitcoin"),
+                };
                 await AskAsync(chatId, new Pending(data[3..]), L(lang,
-                    $"نام نماد {(data == "at:gsym" ? "طلا" : "نقره")} در بروکر شما؟ (مثل MT5، مثلاً {(data == "at:gsym" ? "XAUUSD یا XAUUSD.r یا GOLD" : "XAGUSD")})",
-                    $"Your broker's {(data == "at:gsym" ? "gold" : "silver")} symbol? (as in MT5, e.g. {(data == "at:gsym" ? "XAUUSD, XAUUSD.r or GOLD" : "XAGUSD")})"), "XAUUSD", ct);
+                    $"نام نماد {fa} در بروکر شما؟ (مثل MT5، مثلاً {example})",
+                    $"Your broker's {en} symbol? (as in MT5, e.g. {example})"), example.Split(',')[0], ct);
                 return "";
             case "real" when account is not null:
                 await AskAsync(chatId, new Pending("real"), L(lang,
@@ -230,7 +241,8 @@ public sealed class AutoTradeBot(
                 sb.AppendLine(L(lang, $"موجودی: {info.Balance:0.00} | اکوئیتی: {info.Equity:0.00} {info.Currency}", $"Balance: {info.Balance:0.00} | Equity: {info.Equity:0.00} {info.Currency}"));
             sb.AppendLine(L(lang, $"وضعیت: <b>{(a.CanTrade ? "▶️ روشن" : "⏸ خاموش")}</b> | ریسک هر سیگنال: {a.RiskPercent}٪",
                                   $"Status: <b>{(a.CanTrade ? "▶️ on" : "⏸ off")}</b> | Risk per signal: {a.RiskPercent}%"));
-            sb.AppendLine(L(lang, $"نماد طلا: <code>{Html(a.GoldSymbol)}</code> | نقره: <code>{Html(a.SilverSymbol)}</code>", $"Gold symbol: <code>{Html(a.GoldSymbol)}</code> | Silver: <code>{Html(a.SilverSymbol)}</code>"));
+            sb.AppendLine(L(lang, $"نماد طلا: <code>{Html(a.GoldSymbol)}</code> | نقره: <code>{Html(a.SilverSymbol)}</code> | BTC: <code>{Html(a.BtcSymbol)}</code>",
+                                  $"Gold symbol: <code>{Html(a.GoldSymbol)}</code> | Silver: <code>{Html(a.SilverSymbol)}</code> | BTC: <code>{Html(a.BtcSymbol)}</code>"));
             if (a.IsReal && !a.RealConfirmed) sb.AppendLine(L(lang, "⚠️ حساب واقعی تأیید نشده؛ معامله نمی‌شود.", "⚠️ Real account not confirmed; it will not trade."));
             var last = a.Trades.LastOrDefault();
             if (last is not null) sb.AppendLine(L(lang, $"آخرین: #{last.SignalId} {last.Volume:0.##} لات", $"Last: #{last.SignalId} {last.Volume:0.##} lots"));
@@ -238,7 +250,7 @@ public sealed class AutoTradeBot(
             if (a.State == "ready")
             {
                 rows.Add([a.Enabled ? Btn("⏸ خاموش کن", "⏸ Turn off", "at:off") : Btn("▶️ روشن کن", "▶️ Turn on", "at:on"), Btn("⚖️ ریسک", "⚖️ Risk", "at:risk")]);
-                rows.Add([Btn("🟡 نماد طلا", "🟡 Gold symbol", "at:gsym"), Btn("⚪ نماد نقره", "⚪ Silver symbol", "at:ssym")]);
+                rows.Add([Btn("🟡 نماد طلا", "🟡 Gold symbol", "at:gsym"), Btn("⚪ نقره", "⚪ Silver", "at:ssym"), Btn("₿ BTC", "₿ BTC", "at:bsym")]);
                 rows.Add(a.Trades.Count > 0
                     ? [Btn("📊 نتیجهٔ معامله‌ها", "📊 Trade results", "at:results"), Btn("🏦 قوانین پراپ", "🏦 Prop rules", "pf:panel")]
                     : [Btn("🏦 قوانین پراپ", "🏦 Prop rules", "pf:panel")]);
