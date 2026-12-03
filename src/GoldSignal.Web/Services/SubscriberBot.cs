@@ -12,7 +12,7 @@ namespace GoldSignal.Web.Services;
 /// The public side of the bot: anyone can /start it, gets some free test signals, and can buy more with
 /// Telegram Stars or USDT. The admin (TelegramChatId) sets the prices, gives free access, approves crypto
 /// payments and can refund Stars. Signals and their TP/SL updates go to every user who has access.
-/// Users choose Dari or English (/lang) and can set their account size for a personal lot size (/lot).
+/// Users choose Dari or English and set their account size for a personal lot size with buttons.
 /// </summary>
 public sealed class SubscriberBot(
     SubscriberStore subs,
@@ -20,6 +20,7 @@ public sealed class SubscriberBot(
     TelegramNotifier tg,
     ReportService reports,
     BotSettings settings,
+    AutoTradeBot autoBot,
     IOptions<AppOptions> options,
     ILogger<SubscriberBot> log)
 {
@@ -45,7 +46,7 @@ public sealed class SubscriberBot(
                 new[] { new { text = BtnLast[i] }, new { text = BtnHistory[i] } },
                 new[] { new { text = BtnInvite[i] }, new { text = BtnRecord[i] } },
                 new[] { new { text = BtnLot[i] }, new { text = BtnLang[i] } },
-                new[] { new { text = BtnHelp[i] } },
+                new[] { new { text = AutoTradeBot.Button[i] }, new { text = BtnHelp[i] } },
             },
             resize_keyboard = true,
             is_persistent = true,
@@ -57,6 +58,8 @@ public sealed class SubscriberBot(
 
     // Crypto: the payment whose transaction ID the user's next message gives.
     private readonly Dictionary<long, string> _awaitingTx = [];
+    // Tapped «📦 My lot size»: the next message is the account size and risk.
+    private readonly HashSet<long> _awaitingLot = [];
     private readonly object _lock = new();
 
     private long AdminId => long.TryParse(options.Value.TelegramChatId, out var id) ? id : 0;
@@ -96,8 +99,23 @@ public sealed class SubscriberBot(
             return;
         }
 
+        var messageId = msg.TryGetProperty("message_id", out var mid) ? mid.GetInt64() : 0;
+        if (await autoBot.HandleTextAsync(chatId, messageId, text, ct)) return;
+
         var command = text.Split(' ', '@')[0].ToLowerInvariant();
         bool Is(string[] button) => button.Contains(text);
+        bool lotAnswer;
+        lock (_lock) lotAnswer = _awaitingLot.Remove(chatId);
+        if (lotAnswer && !text.StartsWith('/') && !IsButton(text))
+        {
+            await tg.SendToAsync(chatId, LotCommand(chatId, "/lot " + text, sub), ct, Kb(sub.Lang));
+            return;
+        }
+        if (AutoTradeBot.Button.Contains(text))
+        {
+            await autoBot.ShowPanelAsync(chatId, ct);
+            return;
+        }
         string? reply;
         if (command == "/start") reply = Welcome(sub, isNew);
         else if (command == "/buy" || Is(BtnBuy)) reply = null;
@@ -109,7 +127,11 @@ public sealed class SubscriberBot(
         else if (command == "/invite" || Is(BtnInvite)) reply = await InviteAsync(sub, ct);
         else if (command == "/history" || Is(BtnHistory)) reply = History(sub.Lang);
         else if (command == "/promo") reply = Promo(chatId, text, sub.Lang);
-        else if (command == "/lot" || Is(BtnLot)) reply = LotCommand(chatId, text, sub);
+        else if (command == "/lot" || Is(BtnLot))
+        {
+            reply = LotCommand(chatId, Is(BtnLot) ? "/lot" : text, sub);
+            if (reply.Contains("5000 1")) lock (_lock) _awaitingLot.Add(chatId); // asked for the size: wait for the answer
+        }
         else if (command == "/lang" || Is(BtnLang))
         {
             sub = subs.Change(chatId, s => s.Lang = s.Lang == "en" ? "fa" : "en") ?? sub;
@@ -133,12 +155,12 @@ public sealed class SubscriberBot(
         else if (isNew && s.Credits > 0) sb.AppendLine(L(lang, $"🎁 <b>{s.Credits} سیگنال آزمایشی رایگان</b> برای شما فعال شد.", $"🎁 You got <b>{s.Credits} free test signals</b>."));
         else sb.AppendLine(AccessLine(s));
         sb.AppendLine(L(lang,
-            "\n💎 خرید سیگنال بیشتر: /buy\n📊 نتیجهٔ واقعی ربات تا امروز: /score\n📜 همهٔ سیگنال‌های قبلی: /history\n📦 حجم لات مخصوص شما: /lot",
-            "\n💎 Buy more signals: /buy\n📊 The bot's real results: /score\n📜 Every past signal: /history\n📦 Your own lot size: /lot"));
+            "\n💎 خرید سیگنال بیشتر: /buy\n📊 نتیجهٔ واقعی ربات تا امروز: /score\n📜 همهٔ سیگنال‌های قبلی: /history\n📦 حجم لات مخصوص شما: دکمهٔ «📦 حجم لات من»\n🤖 ترید خودکار روی MT5: دکمهٔ «🤖 ترید خودکار»",
+            "\n💎 Buy more signals: /buy\n📊 The bot's real results: /score\n📜 Every past signal: /history\n📦 Your own lot size: the «📦 My lot size» button\n🤖 Auto trade on MT5: the «🤖 Auto trade» button"));
         if (sales.ReferralBonus > 0)
             sb.AppendLine(L(lang, $"🎁 دوستان را دعوت کنید و برای هر خرید آن‌ها {sales.ReferralBonus} سیگنال رایگان بگیرید: /invite",
                                   $"🎁 Invite friends and get {sales.ReferralBonus} free signals for each one who buys: /invite"));
-        sb.AppendLine(L(lang, "🌐 English: /lang", "🌐 دری: /lang"));
+        sb.AppendLine(L(lang, "🌐 English: دکمهٔ «🌐 English»", "🌐 دری: the «🌐 دری» button"));
         sb.AppendLine();
         sb.Append(Disclaimer(lang));
         return sb.ToString();
@@ -151,10 +173,11 @@ public sealed class SubscriberBot(
         "📈 /signal — آخرین سیگنالی که گرفتید\n" +
         "📊 /score — نتیجهٔ واقعی ربات\n" +
         "📜 /history — همهٔ سیگنال‌ها و نتیجه‌شان (برد و باخت)\n" +
-        "📦 /lot 5000 1 — حساب ۵۰۰۰ دالر، ریسک ۱٪ → حجم لات شما در هر سیگنال\n" +
+        "📦 «حجم لات من» — حجم لات شما در هر سیگنال\n" +
+        "🤖 «ترید خودکار» — وصل کردن حساب MT5 و ترید خودکار\n" +
         "🎁 /invite — دعوت دوستان و سیگنال رایگان\n" +
         "🏷 /promo کد — استفاده از کد تخفیف\n" +
-        "🌐 /lang — English\n" +
+        "🌐 «English» — English\n" +
         "🆘 /paysupport — کمک برای پرداخت\n\n" +
         "سیگنال‌ها خودکار برایتان فرستاده می‌شوند.\n\n" + Disclaimer("fa"),
         "🤖 <b>Help</b>\n\n" +
@@ -163,10 +186,11 @@ public sealed class SubscriberBot(
         "📈 /signal — the last signal you got\n" +
         "📊 /score — the bot's real results\n" +
         "📜 /history — every signal and its result (wins and losses)\n" +
-        "📦 /lot 5000 1 — $5000 account, 1% risk → your lot size on every signal\n" +
+        "📦 «My lot size» — your own lot size on every signal\n" +
+        "🤖 «Auto trade» — connect your MT5 account and trade automatically\n" +
         "🎁 /invite — invite friends, get free signals\n" +
         "🏷 /promo CODE — use a promo code\n" +
-        "🌐 /lang — دری\n" +
+        "🌐 «دری» — Dari\n" +
         "🆘 /paysupport — help with payments\n\n" +
         "Signals are sent to you automatically.\n\n" + Disclaimer("en"));
 
@@ -227,9 +251,12 @@ public sealed class SubscriberBot(
             return L(lang, "✅ ذخیره شد. از سیگنال بعدی، حجم لات مخصوص شما نوشته می‌شود.\n", "✅ Saved. From the next signal on, your own lot size is shown.\n") + LotLine(after);
         }
         return LotLine(s) + "\n\n" + L(lang,
-            "اندازهٔ حساب و ریسک هر معامله را بنویسید، مثلاً:\n<code>/lot 5000 1</code> (حساب ۵۰۰۰ دالر، ریسک ۱٪)\nخاموش: <code>/lot off</code>",
-            "Send your account size and risk per trade, for example:\n<code>/lot 5000 1</code> ($5000 account, 1% risk)\nTurn off: <code>/lot off</code>");
+            "اندازهٔ حساب و ریسک هر معامله را همین حالا بفرستید، مثلاً:\n<code>5000 1</code> (حساب ۵۰۰۰ دالر، ریسک ۱٪)\nخاموش: <code>off</code>",
+            "Now send your account size and risk per trade, for example:\n<code>5000 1</code> ($5000 account, 1% risk)\nTurn off: <code>off</code>");
     }
+
+    private static bool IsButton(string text) =>
+        new[] { BtnBuy, BtnMe, BtnLast, BtnRecord, BtnHelp, BtnInvite, BtnHistory, BtnLang, BtnLot, AutoTradeBot.Button }.Any(b => b.Contains(text));
 
     private string LastSignal(Subscriber sub)
     {

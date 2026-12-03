@@ -49,6 +49,10 @@ public sealed class SalesSettings
     /// link to the bot, and the full levels once the trade is over. false = the channel gets every signal in full.
     /// </summary>
     public bool ChannelTeaser { get; set; } = true;
+    /// <summary>Who may connect MT5 for auto trading (the admin always may): "off", "vip" (VIP and unlimited users) or "all".</summary>
+    public string AutoTrade { get; set; } = "vip";
+    /// <summary>Most subscriber accounts connected at once (each costs a MetaApi fee).</summary>
+    public int AutoTradeMaxAccounts { get; set; } = 20;
     /// <summary>Which built-in packages were already added to this file (so a deleted one is not added again).</summary>
     public int DefaultsVersion { get; set; }
     public List<PromoCode> Promos { get; set; } = [];

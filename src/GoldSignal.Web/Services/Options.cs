@@ -33,6 +33,14 @@ public sealed class AppOptions
     /// Empty = the EA endpoint is off. Use a long random value; put it only in appsettings.Local.json.
     /// </summary>
     public string EaKey { get; set; } = "";
+    /// <summary>
+    /// Token from https://app.metaapi.cloud/token for auto trading from Telegram (users log in to MT5 inside the bot).
+    /// MetaApi is paid per connected account. Empty = auto trading off. Put it only in appsettings.Local.json.
+    /// </summary>
+    public string MetaApiToken { get; set; } = "";
+    /// <summary>MetaApi trading API address for <see cref="MetaApiRegion"/> (other regions: see the token page).</summary>
+    public string MetaApiClientUrl { get; set; } = "https://mt-client-api-v1.new-york.agiliumtrade.ai";
+    public string MetaApiRegion { get; set; } = "new-york";
     public SignalSettings Signals { get; set; } = new();
     /// <summary>Date the current strategy settings went live; the live scoreboard counts from here.</summary>
     public DateTime StrategySince { get; set; } = new(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc);

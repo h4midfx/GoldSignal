@@ -81,6 +81,25 @@ public sealed class JournalAdmin(SignalStore store, IOptions<AppOptions> options
 
     // ---------------------------------------------------------------- Telegram
 
+    /// <summary>The «📓 Journal» panel: the last 10 signals with 🧹 (clear marks) and 🗑 (delete) buttons.</summary>
+    public (string Text, string Markup) Panel()
+    {
+        var list = store.GetRecent(10);
+        var sb = new StringBuilder("📓 <b>ژورنال</b>\n🧹 = پاک کردن «گرفتم/نگرفتم» و بستن دستی | 🗑 = حذف کامل (با پشتیبان)\n\n");
+        if (list.Count == 0) sb.AppendLine("📭 هنوز سیگنالی نیست.");
+        foreach (var s in list) sb.AppendLine(Line(s));
+        var rows = list.Select(s => new object[]
+        {
+            new { text = $"🧹 #{s.Id}", callback_data = $"jp:clr:{s.Id}" },
+            new { text = $"🗑 #{s.Id}", callback_data = $"jp:del:{s.Id}" },
+        }).ToList();
+        rows.Add([
+            new { text = "🧹 ژورنال همه", callback_data = "jp:reset" },
+            new { text = "🗑 حذف تمام‌شده‌ها", callback_data = "jp:wipe" },
+        ]);
+        return (sb.ToString(), JsonSerializer.Serialize(new { inline_keyboard = rows }));
+    }
+
     /// <summary>/journal … for the admin: the reply text and buttons (null markup = the normal keyboard).</summary>
     public (string Text, string? Markup) Command(string text)
     {

@@ -30,6 +30,7 @@ public sealed class SignalWorker(
     UptimeService uptime,
     SubscriberBot subscribers,
     ShadowService shadow,
+    AutoTrader autoTrader,
     IOptions<AppOptions> options,
     ILogger<SignalWorker> log) : BackgroundService
 {
@@ -92,6 +93,7 @@ public sealed class SignalWorker(
                 {
                     await telegram.SendUpdateAsync(sig, text, ct);
                     await subscribers.BroadcastUpdateAsync(sig, oldStatus, oldTp, ct);
+                    await AutoTradeAsync(() => autoTrader.OnUpdateAsync(sig, ct));
                 }
             }
 
@@ -203,6 +205,14 @@ public sealed class SignalWorker(
         await telegram.SendNewSignalAsync(signal, ct);
         signal.SentTo = await subscribers.BroadcastSignalAsync(signal, png, ct);
         if (signal.SentTo.Count > 0) store.Update(signal);
+        await AutoTradeAsync(() => autoTrader.OnNewSignalAsync(signal, ct));
+    }
+
+    /// <summary>Auto trading (MetaApi) must never stop the signal loop.</summary>
+    private async Task AutoTradeAsync(Func<Task> work)
+    {
+        try { await work(); }
+        catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Auto trade step failed"); }
     }
 
     /// <summary>Weekly text report plus the live equity picture, to your own chat only.</summary>

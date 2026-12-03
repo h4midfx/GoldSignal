@@ -23,6 +23,7 @@ public sealed class TelegramBot(
     BacktestService backtest,
     SubscriberBot subscribers,
     JournalAdmin journalAdmin,
+    AutoTradeBot autoBot,
     ILogger<TelegramBot> log) : BackgroundService
 {
     private static readonly Dictionary<string, string> WhyDari = new()
@@ -95,6 +96,8 @@ public sealed class TelegramBot(
             new[] { new { text = BtnClose }, new { text = BtnAnalysis } },
             new[] { new { text = BtnRisk }, new { text = BtnReport } },
             new[] { new { text = BtnBacktest }, new { text = BtnSessions } },
+            new[] { new { text = BtnJournal }, new { text = AutoTradeBot.Button[0] } },
+            new[] { new { text = BtnSales }, new { text = BtnMore } },
             new[] { new { text = BtnSettings }, new { text = BtnHelp } },
         },
         resize_keyboard = true,
@@ -156,17 +159,8 @@ public sealed class TelegramBot(
                         continue;
                     }
                     var text = msg.TryGetProperty("text", out var t) ? t.GetString() ?? "" : "";
-                    if (await subscribers.AdminCommandAsync(text, ct) is { } adminReply)
-                    {
-                        await notifier.SendTextAsync(adminReply, ct, Keyboard);
-                        continue;
-                    }
-                    if (text.Trim().StartsWith("/payments", StringComparison.OrdinalIgnoreCase)) continue;
-                    var (reply, markup) = ReplyTo(text);
-                    await notifier.SendTextAsync(reply, ct, markup);
-                    if (text.Trim().StartsWith("/export", StringComparison.OrdinalIgnoreCase))
-                        await notifier.SendPrivateDocumentAsync(ExportCsv(store.GetAll()),
-                            $"goldsignal-{DateTime.UtcNow:yyyy-MM-dd}.csv", "📤 همهٔ سیگنال‌ها (وقت‌ها به UTC)", ct);
+                    var messageId = msg.TryGetProperty("message_id", out var mid) ? mid.GetInt64() : 0;
+                    await AdminTextAsync(text, messageId, ct);
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
@@ -199,7 +193,6 @@ public sealed class TelegramBot(
                 new { command = "close", description = "🔒 معامله را بستم (ثبت قیمت)" },
                 new { command = "analysis", description = "📈 نتیجه به تفکیک سشن و امتیاز" },
                 new { command = "export", description = "📤 فایل CSV سیگنال‌ها" },
-                new { command = "journal", description = "📓 پاک کردن ژورنال / حذف سیگنال" },
                 new { command = "admin", description = "👑 فروش و کاربران" },
                 new { command = "settings", description = "⚙️ تنظیمات (وقت)" },
                 new { command = "help", description = "❓ راهنما و منو" },
@@ -219,8 +212,6 @@ public sealed class TelegramBot(
                 new { command = "history", description = "📜 همهٔ سیگنال‌ها با برد و باخت" },
                 new { command = "invite", description = "🎁 دعوت دوستان، سیگنال رایگان" },
                 new { command = "promo", description = "🏷 کد تخفیف" },
-                new { command = "lot", description = "📦 حجم لات مخصوص من" },
-                new { command = "lang", description = "🌐 English / دری" },
                 new { command = "paysupport", description = "🆘 کمک برای پرداخت" },
                 new { command = "help", description = "❓ راهنما" },
             },
@@ -238,8 +229,6 @@ public sealed class TelegramBot(
                 new { command = "history", description = "📜 Every signal, wins and losses" },
                 new { command = "invite", description = "🎁 Invite friends, free signals" },
                 new { command = "promo", description = "🏷 Promo code" },
-                new { command = "lot", description = "📦 My lot size" },
-                new { command = "lang", description = "🌐 دری / English" },
                 new { command = "paysupport", description = "🆘 Help with payments" },
                 new { command = "help", description = "❓ Help" },
             },
@@ -286,6 +275,100 @@ public sealed class TelegramBot(
     private long? _awaitingCloseId;
 
     /// <summary>Like Reply, but first takes a close price when the bot just asked for one.</summary>
+    // Admin buttons that open panels of inline buttons (everything works without typing commands).
+    private const string BtnJournal = "📓 ژورنال";
+    private const string BtnSales = "👑 فروش و کاربران";
+    private const string BtnMore = "📊 گزارش‌ها و فایل";
+
+    /// <summary>A command the next admin message completes, after a «reply» question (e.g. "/give" → "/give @ali 10").</summary>
+    private string? _askPrefix;
+
+    private static readonly Dictionary<string, (string Question, string Example)> Asks = new()
+    {
+        ["/give"] = ("🎁 به چه کسی و چه چیزی؟ <code>@username 10</code> (سیگنال)، <code>@username 30d</code> (روز VIP) یا <code>@username unlimited</code>", "@username 10"),
+        ["/take"] = ("➖ از چه کسی چند سیگنال گرفته شود؟ <code>@username 5</code>", "@username 5"),
+        ["/block"] = ("⛔ چه کسی بلاک شود؟ <code>@username</code> یا شمارهٔ چت", "@username"),
+        ["/unblock"] = ("✅ چه کسی آزاد شود؟ <code>@username</code> یا شمارهٔ چت", "@username"),
+        ["/broadcast"] = ("📢 متن پیام برای همهٔ کاربران را بنویسید:", "پیام…"),
+        ["/refund"] = ("↩️ شناسهٔ پرداخت Stars برای برگرداندن؟", "charge id"),
+        ["/promo add"] = ("🏷 کد جدید: <code>GOLD5 5 100</code> (کد، سیگنال یا 7d، تعداد نفر)", "GOLD5 5 100"),
+        ["/promo del"] = ("🗑 کدام کد پاک شود؟", "GOLD5"),
+        ["/sales"] = ("✏️ چه چیزی تغییر کند؟ مثلاً <code>trial 5</code>، <code>on</code>، <code>off</code>، <code>wallet آدرس</code>، <code>support @name</code>، <code>referral 3</code>، <code>teaser on</code>", "trial 5"),
+        ["/offset broker"] = ("💱 قیمت فعلی طلا روی چارت بروکر شما؟ (مثلاً 3667.20)", "3667.20"),
+    };
+
+    /// <summary>Every message from the admin: answers to questions, the keyboard buttons, then commands.</summary>
+    private async Task AdminTextAsync(string text, long messageId, CancellationToken ct)
+    {
+        var adminId = long.Parse(options.Value.TelegramChatId, CultureInfo.InvariantCulture);
+        if (await autoBot.HandleTextAsync(adminId, messageId, text, ct)) return;
+        var trimmed = text.Trim();
+        if (_askPrefix is { } prefix)
+        {
+            _askPrefix = null;
+            if (!trimmed.StartsWith('/') && !IsKeyboardButton(trimmed)) text = trimmed = prefix + " " + trimmed;
+        }
+        switch (trimmed)
+        {
+            case BtnJournal:
+                var (jt, jm) = journalAdmin.Panel();
+                await notifier.SendTextAsync(jt, ct, jm);
+                return;
+            case BtnSales:
+                await notifier.SendTextAsync(await subscribers.AdminCommandAsync("/admin", ct) ?? "", ct, SalesMenu());
+                return;
+            case BtnMore:
+                await notifier.SendTextAsync("📊 <b>گزارش‌ها و فایل</b>", ct, MoreMenu());
+                return;
+        }
+        if (AutoTradeBot.Button.Contains(trimmed))
+        {
+            await autoBot.ShowPanelAsync(adminId, ct);
+            return;
+        }
+        if (await subscribers.AdminCommandAsync(text, ct) is { } adminReply)
+        {
+            await notifier.SendTextAsync(adminReply, ct, Keyboard);
+            return;
+        }
+        if (trimmed.StartsWith("/payments", StringComparison.OrdinalIgnoreCase)) return;
+        var (reply, markup) = ReplyTo(text);
+        await notifier.SendTextAsync(reply, ct, markup);
+        if (trimmed.StartsWith("/export", StringComparison.OrdinalIgnoreCase))
+            await notifier.SendPrivateDocumentAsync(ExportCsv(store.GetAll()),
+                $"goldsignal-{DateTime.UtcNow:yyyy-MM-dd}.csv", "📤 همهٔ سیگنال‌ها (وقت‌ها به UTC)", ct);
+    }
+
+    private static bool IsKeyboardButton(string text) =>
+        text is BtnStatus or BtnSignal or BtnNext or BtnNews or BtnSessions or BtnHelp or BtnSettings or BtnRisk or BtnReport
+            or BtnBacktest or BtnClose or BtnAnalysis or BtnJournal or BtnSales or BtnMore || AutoTradeBot.Button.Contains(text);
+
+    private static object B(string text, string data) => new { text, callback_data = data };
+
+    private static string SalesMenu() => JsonSerializer.Serialize(new
+    {
+        inline_keyboard = new[]
+        {
+            new[] { B("👥 کاربران", "cmd:/users"), B("💳 پرداخت‌ها", "cmd:/payments") },
+            new[] { B("⚙️ تنظیمات فروش", "cmd:/sales"), B("✏️ تغییر تنظیمات", "ask:/sales") },
+            new[] { B("🎁 هدیه / دسترسی رایگان", "ask:/give"), B("➖ کم کردن سیگنال", "ask:/take") },
+            new[] { B("⛔ بلاک", "ask:/block"), B("✅ آزاد کردن", "ask:/unblock") },
+            new[] { B("🏷 کدهای تخفیف", "cmd:/promo list"), B("➕ کد جدید", "ask:/promo add"), B("🗑 حذف کد", "ask:/promo del") },
+            new[] { B("📢 پیام به همه", "ask:/broadcast"), B("↩️ برگرداندن Stars", "ask:/refund") },
+        },
+    });
+
+    private static string MoreMenu() => JsonSerializer.Serialize(new
+    {
+        inline_keyboard = new[]
+        {
+            new[] { B("📊 نتیجهٔ واقعی", "cmd:/score"), B("🗓 گزارش هفته", "cmd:/week") },
+            new[] { B("📤 فایل CSV همهٔ سیگنال‌ها", "cmd:/export") },
+            new[] { B("💱 قیمت بروکر", "cmd:/offset"), B("💱 تنظیم با قیمت بروکر", "ask:/offset broker") },
+            new[] { B("🧪 اجرای بک‌تست", "cmd:/backtest run") },
+        },
+    });
+
     internal (string Text, string Markup) ReplyTo(string text)
     {
         if (_awaitingCloseId is { } id)
@@ -494,6 +577,37 @@ public sealed class TelegramBot(
             && await subscribers.HandleCallbackAsync(long.Parse(from, CultureInfo.InvariantCulture), data, ct) is { } shopNote)
         {
             note = shopNote;
+        }
+        else if (data.StartsWith("at:") && await autoBot.HandleCallbackAsync(long.Parse(from, CultureInfo.InvariantCulture), data, ct) is { } autoNote)
+        {
+            note = autoNote;
+        }
+        else if (from == options.Value.TelegramChatId && data.StartsWith("cmd:"))
+        {
+            await AdminTextAsync(data[4..], 0, ct); // an inline button that runs a command
+        }
+        else if (from == options.Value.TelegramChatId && data.StartsWith("ask:") && Asks.TryGetValue(data[4..], out var ask))
+        {
+            _askPrefix = data[4..];
+            await notifier.SendTextAsync(ask.Question, ct, JsonSerializer.Serialize(new { force_reply = true, input_field_placeholder = ask.Example }));
+        }
+        else if (from == options.Value.TelegramChatId && data.StartsWith("jp:"))
+        {
+            // Journal panel buttons: ask before reset / delete / wipe, clear marks at once.
+            var p = data.Split(':');
+            var cmd = p[1] switch
+            {
+                "clr" when p.Length == 3 => "/journal clear " + p[2],
+                "del" when p.Length == 3 => "/journal del " + p[2],
+                "reset" => "/journal reset",
+                "wipe" => "/journal wipe",
+                _ => null,
+            };
+            if (cmd is not null)
+            {
+                var (jt, jm) = journalAdmin.Command(cmd);
+                await notifier.SendTextAsync(jt, ct, jm ?? Keyboard);
+            }
         }
         else if (from == options.Value.TelegramChatId && JournalTap(data) is { } journal)
         {

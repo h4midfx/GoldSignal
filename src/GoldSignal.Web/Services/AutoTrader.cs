@@ -1,0 +1,167 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using GoldSignal.Core;
+using Microsoft.Extensions.Options;
+using static GoldSignal.Web.Services.SignalTexts;
+
+namespace GoldSignal.Web.Services;
+
+/// <summary>
+/// Places every new signal on the connected MT5 accounts (MetaApi) and follows it: moves the stop like the bot,
+/// cancels limit orders the bot cancels, closes what is left when the bot closes. Subscribers only auto-trade
+/// signals they received (so their balance and VIP rules apply); the admin trades every real signal.
+/// </summary>
+public sealed class AutoTrader(
+    AutoTradeStore accounts,
+    MetaApiClient api,
+    TelegramNotifier tg,
+    SubscriberStore subs,
+    IOptions<AppOptions> options,
+    ILogger<AutoTrader> log)
+{
+    private long AdminId => long.TryParse(options.Value.TelegramChatId, out var id) ? id : 0;
+    public bool IsAdmin(long chatId) => chatId == AdminId;
+    public string Lang(long chatId) => subs.Get(chatId)?.Lang ?? "fa";
+
+    /// <summary>May this chat use auto trading? The admin always; subscribers as set in the sales settings.</summary>
+    public bool Allowed(long chatId) => IsAdmin(chatId) || subs.Sales.AutoTrade switch
+    {
+        "all" => true,
+        "vip" => subs.Get(chatId) is { } u && (u.IsVip(DateTime.UtcNow) || u.Unlimited),
+        _ => false,
+    };
+
+    public static string Tag(long signalId, int part) => $"GS{signalId}p{part}";
+    private static bool IsTagOf(string comment, long signalId) => comment.StartsWith($"GS{signalId}p", StringComparison.Ordinal);
+
+    public async Task OnNewSignalAsync(Signal s, CancellationToken ct)
+    {
+        if (!api.IsConfigured || s.IsDemo) return;
+        foreach (var a in accounts.All().Where(a => a.CanTrade))
+        {
+            if (!IsAdmin(a.ChatId) && (!s.SentTo.Contains(a.ChatId) || !Allowed(a.ChatId))) continue;
+            string text;
+            try { text = await PlaceAsync(a, s, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.LogWarning(ex, "Auto trade failed for {Chat}", a.ChatId);
+                text = L(Lang(a.ChatId), $"🤖 ترید خودکار #{s.Id}: خطا — {ex.Message}", $"🤖 Auto trade #{s.Id}: error — {ex.Message}");
+            }
+            await tg.SendToAsync(a.ChatId, text, ct);
+        }
+    }
+
+    private async Task<string> PlaceAsync(AutoAccount a, Signal s, CancellationToken ct)
+    {
+        var lang = Lang(a.ChatId);
+        var symbol = a.SymbolFor(Market(s));
+        var info = await api.AccountInfoAsync(a.MetaApiId, ct);
+        if (info is null) return L(lang, "🤖 ترید خودکار: حساب MT5 جواب نداد؛ این سیگنال باز نشد.", "🤖 Auto trade: your MT5 account did not answer; this signal was not opened.");
+        if (info.IsReal && !a.RealConfirmed) return L(lang, "🤖 حساب واقعی است و تأیید نشده؛ باز نشد.", "🤖 This is a real account and was not confirmed; not opened.");
+        var spec = await api.SpecAsync(a.MetaApiId, symbol, ct);
+        var price = await api.PriceAsync(a.MetaApiId, symbol, ct);
+        if (spec is null || price is null)
+            return L(lang, $"🤖 نماد <code>{symbol}</code> در بروکر شما پیدا نشد. در «🤖 ترید خودکار» نام نماد را درست کنید.",
+                           $"🤖 Symbol <code>{symbol}</code> was not found at your broker. Fix the symbol name in «🤖 Auto trade».");
+
+        var risk = info.Equity * a.RiskPercent / 100;
+        var parts = AutoTradeMath.Split(risk, s.Entry, s.StopLoss, spec, price.LossTickValue);
+        if (parts.Count == 0)
+            return L(lang, $"🤖 #{s.Id} باز نشد: کوچک‌ترین لات بیشتر از {a.RiskPercent}٪ ریسک دارد.", $"🤖 #{s.Id} not opened: the smallest lot risks more than {a.RiskPercent}%.");
+
+        var buy = s.Side == Side.Buy;
+        var now = buy ? price.Ask : price.Bid;
+        var r = Math.Abs(s.Entry - s.StopLoss);
+        // A limit order is only valid on the right side of the price; if price is already through it, enter at
+        // market when still close to the entry, else skip (too late).
+        var useLimit = s.OrderType == OrderType.Limit && s.Status == SignalStatus.Pending && (buy ? now > s.Entry : now < s.Entry);
+        if (!useLimit && r > 0 && Math.Abs(now - s.Entry) / r > 0.3)
+            return L(lang, $"🤖 #{s.Id} باز نشد: قیمت از ورود دور شده.", $"🤖 #{s.Id} not opened: price has moved away from the entry.");
+
+        string F(double v) => Math.Round(v, spec.Digits).ToString(CultureInfo.InvariantCulture);
+        double[] tps = [s.Tp1, s.Tp2, s.Tp3];
+        var record = new AutoTradeRecord { SignalId = s.Id, Symbol = symbol, TimeUtc = DateTime.UtcNow };
+        var errors = new List<string>();
+        foreach (var (volume, tp) in parts)
+        {
+            var trade = new JsonObject
+            {
+                ["actionType"] = useLimit ? (buy ? "ORDER_TYPE_BUY_LIMIT" : "ORDER_TYPE_SELL_LIMIT") : (buy ? "ORDER_TYPE_BUY" : "ORDER_TYPE_SELL"),
+                ["symbol"] = symbol,
+                ["volume"] = volume,
+                ["stopLoss"] = double.Parse(F(s.StopLoss), CultureInfo.InvariantCulture),
+                ["takeProfit"] = double.Parse(F(tps[tp]), CultureInfo.InvariantCulture),
+                ["comment"] = Tag(s.Id, tp + 1),
+            };
+            if (useLimit)
+            {
+                trade["openPrice"] = double.Parse(F(s.Entry), CultureInfo.InvariantCulture);
+                trade["expiration"] = new JsonObject { ["type"] = "ORDER_TIME_GTC" };
+            }
+            var res = await api.TradeAsync(a.MetaApiId, trade, ct);
+            if (res.Ok)
+            {
+                record.Volume += volume;
+                if (res.OrderId is not null) record.OrderIds.Add(res.OrderId);
+            }
+            else errors.Add($"{res.Code} {res.Message}".Trim());
+        }
+        record.Result = errors.Count == 0 ? "ok" : string.Join("; ", errors);
+        accounts.Change(a.ChatId, x => x.Trades.Add(record));
+        log.LogInformation("Auto trade #{Id} for {Chat}: {Volume} lots, {Errors} errors", s.Id, a.ChatId, record.Volume, errors.Count);
+
+        var kind = useLimit ? L(lang, "لیمیت", "limit") : L(lang, "مارکت", "market");
+        var head = record.Volume > 0
+            ? L(lang, $"🤖 <b>ترید خودکار #{s.Id}</b>: {record.Volume.ToString("0.##", CultureInfo.InvariantCulture)} لات {symbol} ({kind}، {parts.Count - errors.Count}/{parts.Count} بخش)، ریسک حدود {risk:0.##} {info.Currency}",
+                          $"🤖 <b>Auto trade #{s.Id}</b>: {record.Volume.ToString("0.##", CultureInfo.InvariantCulture)} lots {symbol} ({kind}, {parts.Count - errors.Count}/{parts.Count} parts), risk about {risk:0.##} {info.Currency}")
+            : L(lang, $"🤖 ترید خودکار #{s.Id} باز نشد.", $"🤖 Auto trade #{s.Id} was not opened.");
+        return errors.Count == 0 ? head : head + "\n⚠️ " + System.Net.WebUtility.HtmlEncode(string.Join("\n", errors));
+    }
+
+    /// <summary>Follows a signal's change on every account that traded it.</summary>
+    public async Task OnUpdateAsync(Signal s, CancellationToken ct)
+    {
+        if (!api.IsConfigured) return;
+        foreach (var a in accounts.All().Where(a => a.State == "ready" && a.Trades.Any(t => t.SignalId == s.Id && t.Volume > 0)))
+        {
+            try { await FollowAsync(a, s, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Auto trade follow-up failed for {Chat}", a.ChatId); }
+        }
+    }
+
+    private async Task FollowAsync(AutoAccount a, Signal s, CancellationToken ct)
+    {
+        var lang = Lang(a.ChatId);
+        var record = a.Trades.Last(t => t.SignalId == s.Id);
+        if (s.Status is SignalStatus.Expired or SignalStatus.Cancelled or SignalStatus.Closed)
+        {
+            var cancelled = 0;
+            var orders = await api.OrdersAsync(a.MetaApiId, ct);
+            foreach (var id in orders.Where(o => IsTagOf(o.Comment, s.Id)).Select(o => o.Id).Union(record.OrderIds).Distinct())
+                if ((await api.TradeAsync(a.MetaApiId, new JsonObject { ["actionType"] = "ORDER_CANCEL", ["orderId"] = id }, ct)).Ok) cancelled++;
+            var closed = 0;
+            if (s.Status == SignalStatus.Closed)
+                foreach (var p in (await api.PositionsAsync(a.MetaApiId, ct)).Where(p => IsTagOf(p.Comment, s.Id)))
+                    if ((await api.TradeAsync(a.MetaApiId, new JsonObject { ["actionType"] = "POSITION_CLOSE_ID", ["positionId"] = p.Id }, ct)).Ok) closed++;
+            if (closed > 0 || cancelled > 0)
+                await tg.SendToAsync(a.ChatId, L(lang,
+                    $"🤖 #{s.Id}: {(closed > 0 ? $"{closed} پوزیشن بسته شد" : "")}{(closed > 0 && cancelled > 0 ? "، " : "")}{(cancelled > 0 ? $"{cancelled} سفارش لغو شد" : "")} (مثل ربات).",
+                    $"🤖 #{s.Id}: {(closed > 0 ? $"{closed} position(s) closed" : "")}{(closed > 0 && cancelled > 0 ? ", " : "")}{(cancelled > 0 ? $"{cancelled} order(s) cancelled" : "")} (like the bot)."), ct);
+            return;
+        }
+        if (s.Status == SignalStatus.Active && s.TpHit > 0 && s.CurrentStop > 0)
+        {
+            var buy = s.Side == Side.Buy;
+            foreach (var p in (await api.PositionsAsync(a.MetaApiId, ct)).Where(p => IsTagOf(p.Comment, s.Id)))
+            {
+                var better = buy ? (p.StopLoss == 0 || s.CurrentStop > p.StopLoss + 1e-6) : (p.StopLoss == 0 || s.CurrentStop < p.StopLoss - 1e-6);
+                if (!better) continue;
+                var res = await api.TradeAsync(a.MetaApiId, new JsonObject
+                {
+                    ["actionType"] = "POSITION_MODIFY", ["positionId"] = p.Id, ["stopLoss"] = s.CurrentStop, ["takeProfit"] = p.TakeProfit,
+                }, ct);
+                if (!res.Ok) log.LogWarning("Auto trade: could not move stop of #{Id} for {Chat}: {Code}", s.Id, a.ChatId, res.Code);
+            }
+        }
+    }
+}

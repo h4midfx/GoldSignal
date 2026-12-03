@@ -192,6 +192,16 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - The feed needs `EaKey` in `appsettings.Local.json` (sent as the `X-EA-Key` header); without it the feed is off.
 
 ## Step 16 features (journal admin)
-- Telegram `/journal` (admin only): `/journal clear 12` clears "took it / skipped" and your own close of #12; `/journal reset` clears them for all signals; `/journal del 12` deletes #12; `/journal wipe` deletes all finished signals (open ones stay). Reset, delete and wipe ask for confirmation with a button.
+- Telegram (admin only): the «📓 ژورنال» button shows the last 10 signals with 🧹 (clear) and 🗑 (delete) buttons. Typed `/journal` still works: `/journal clear 12` clears "took it / skipped" and your own close of #12; `/journal reset` clears them for all signals; `/journal del 12` deletes #12; `/journal wipe` deletes all finished signals (open ones stay). Reset, delete and wipe ask for confirmation with a button.
 - Web page: a 🗑 button on every signal card, and "Clear the whole journal" / "Delete finished signals" under the stats.
 - Every delete makes a backup first (`data/backups/before-delete-….db`), and a deleted setup is never sent again.
+
+## Step 17 features (auto trade from Telegram, buttons only)
+- **No new `/` commands.** Everything is a button. The admin keyboard has «📓 ژورنال», «🤖 ترید خودکار», «👑 فروش و کاربران» (sales and user actions as inline buttons; anything that needs input asks for it with a reply prompt) and «📊 گزارش‌ها و فایل». Subscribers get «🤖 Auto trade», and «📦 My lot size» now asks for the size in a reply. `journal`, `lot` and `lang` were taken out of the command menu.
+- **Auto trade (MetaApi):** in «🤖 Auto trade» a user taps Connect and sends their MT5 login, server and password. The password is sent once to MetaApi and is **never stored**; the bot deletes that Telegram message at once. The account is checked, then auto trade stays **off** until the user turns it on. Settings: risk % per trade (default 0.5%), and the symbol names at their broker (e.g. `XAUUSD.m`).
+- Each new signal is placed with the user's risk, split 50/30/20 over TP1/TP2/TP3 (one position at TP2 when the lot is too small). A limit order is used while the price is on the right side; otherwise it enters at market only within 0.3R of the entry. The stop is moved like the bot's after TP1/TP2, and leftover orders and positions are cancelled or closed when the bot cancels or closes the signal. Subscribers only auto-trade signals they received (credits and VIP still apply).
+- **Real accounts** need the user to type `REAL` once to confirm. Demo accounts are strongly recommended.
+- Who may use it: `👑 فروش و کاربران` → auto trade off / VIP only (default) / everyone. At most `AutoTradeMaxAccounts` (20) accounts.
+- **Setup:** create a MetaApi account (metaapi.cloud), make an API token and add it to `appsettings.Local.json`: `"GoldSignal": { "MetaApiToken": "…" }` (optional `MetaApiClientUrl` and `MetaApiRegion`, default `new-york`). Without the token, auto trade is off.
+- ⚠️ **Cost:** MetaApi bills each connected (deployed) account. Check their pricing before you let subscribers connect. «Disconnect» undeploys and removes the account.
+- ⚠️ **Legal:** trading other people's accounts can count as managing money or giving investment advice in many countries, and needs a license. Prop firms (FTMO and others) may forbid copy trading or third-party trading tools. Users take every risk, and the bot only copies its own signals.
