@@ -322,11 +322,10 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
     /// <summary>Sends a message to any chat. Returns false when Telegram refused it (for example the user blocked the bot).</summary>
     public async Task<bool> SendToAsync(long chatId, string html, CancellationToken ct, string? replyMarkupJson = null)
     {
-        var result = await CallAsync("sendMessage", new Dictionary<string, object?>
-        {
-            ["chat_id"] = chatId, ["text"] = html, ["parse_mode"] = "HTML",
-            ["reply_markup"] = replyMarkupJson is null ? null : System.Text.Json.JsonDocument.Parse(replyMarkupJson).RootElement,
-        }, ct);
+        var body = new Dictionary<string, object?> { ["chat_id"] = chatId, ["text"] = html, ["parse_mode"] = "HTML" };
+        // Telegram refuses "reply_markup": null ("object expected as reply markup"), so leave it out when there is none.
+        if (replyMarkupJson is not null) body["reply_markup"] = System.Text.Json.JsonDocument.Parse(replyMarkupJson).RootElement;
+        var result = await CallAsync("sendMessage", body, ct);
         return result is not null;
     }
 
