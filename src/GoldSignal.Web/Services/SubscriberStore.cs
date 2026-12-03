@@ -56,7 +56,7 @@ public sealed class SalesSettings
     /// </summary>
     public bool ChannelTeaser { get; set; } = true;
     /// <summary>Who may connect MT5 for auto trading (the admin always may): "off", "vip" (VIP and unlimited users) or "all".</summary>
-    public string AutoTrade { get; set; } = "vip";
+    public string AutoTrade { get; set; } = "off";
     /// <summary>Give the signal back to users who paid for it when its limit order never fills (expired / cancelled).</summary>
     public bool RefundUntriggered { get; set; } = true;
     /// <summary>3 days after a user's signals run out, show what the bot did since (only when it made money).</summary>

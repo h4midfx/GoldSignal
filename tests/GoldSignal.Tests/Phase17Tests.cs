@@ -73,8 +73,12 @@ public class Phase17Tests : IDisposable
         var trader = new AutoTrader(new AutoTradeStore(Path.Combine(_dir, "autotrade.json")),
             new MetaApiClient(new HttpClient(), options, NullLogger<MetaApiClient>.Instance), tg, subs, options, NullLogger<AutoTrader>.Instance);
 
-        Assert.Equal("vip", subs.Sales.AutoTrade);
+        Assert.Equal("off", subs.Sales.AutoTrade); // default: only the admin's own account (each account costs money)
         Assert.True(trader.Allowed(1)); // the admin always
+        Assert.False(trader.Allowed(2));
+        Assert.False(trader.Allowed(3));
+
+        var vip = subs.Sales; vip.AutoTrade = "vip"; subs.UpdateSales(vip);
         Assert.False(trader.Allowed(2));
         Assert.True(trader.Allowed(3));
 
