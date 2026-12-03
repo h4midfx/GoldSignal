@@ -17,9 +17,13 @@
   <form class="card login" method="post" action="/api/login">
     <div class="brand"><span class="logo">Au</span><h1>سیگنال طلا</h1></div>
     <p class="wrong" id="wrong" hidden>رمز اشتباه است</p>
+    <p class="wrong" id="wait" hidden>تلاش‌های اشتباه زیاد بود؛ ۱۵ دقیقه صبر کنید.</p>
     <input type="password" name="password" placeholder="رمز / Password" autofocus required>
     <button class="btn" type="submit">ورود</button>
   </form>
-  <script>if (location.search.includes("wrong")) document.getElementById("wrong").hidden = false;</script>
+  <script>
+    if (location.search.includes("wrong")) document.getElementById("wrong").hidden = false;
+    if (location.search.includes("wait")) document.getElementById("wait").hidden = false;
+  </script>
 </body>
 </html>

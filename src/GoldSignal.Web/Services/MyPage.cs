@@ -13,12 +13,12 @@ namespace GoldSignal.Web.Services;
 /// a results chart, their prop status and their auto trades. The key is a long random secret sent only to them in
 /// Telegram; the page needs no password. It only works from outside when PublicUrl points at this bot.
 /// </summary>
-public sealed class MyPage(SubscriberStore subs, SignalStore signals, AutoTradeStore accounts, BotSettings settings, IOptions<AppOptions> options)
+public sealed class MyPage(SubscriberStore subs, SignalStore signals, AutoTradeStore accounts, BotSettings settings, IOptionsMonitor<AppOptions> options)
 {
     /// <summary>The user's page link, or null when PublicUrl is not set (the bot is not reachable from outside).</summary>
     public string? LinkFor(long chatId)
     {
-        var baseUrl = options.Value.PublicUrl.TrimEnd('/');
+        var baseUrl = options.CurrentValue.PublicUrl.TrimEnd('/'); // read live: the tunnel script can change it
         if (baseUrl.Length == 0 || subs.Get(chatId) is null) return null;
         var key = subs.Get(chatId)!.WebKey;
         if (string.IsNullOrEmpty(key))

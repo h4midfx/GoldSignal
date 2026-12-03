@@ -69,6 +69,11 @@ var app = builder.Build();
 if (!useRealData)
     app.Logger.LogWarning("DEMO MODE: prices are made up. Set GoldSignal:DataProvider=TwelveData and an API key for real prices.");
 
+// Behind Caddy or a Cloudflare tunnel on this machine: use the visitor's address and https from the proxy headers.
+app.UseForwardedHeaders(new ForwardedHeadersOptions
+{
+    ForwardedHeaders = Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedFor | Microsoft.AspNetCore.HttpOverrides.ForwardedHeaders.XForwardedProto,
+});
 app.UseWebLogin();
 app.UseDefaultFiles();
 app.UseStaticFiles();
