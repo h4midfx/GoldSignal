@@ -32,6 +32,7 @@ public sealed class SignalWorker(
     ShadowService shadow,
     MarketShadowService marketShadow,
     AutoTrader autoTrader,
+    WalkForwardService walkForward,
     IOptions<AppOptions> options,
     ILogger<SignalWorker> log) : BackgroundService
 {
@@ -139,7 +140,7 @@ public sealed class SignalWorker(
             if (botSettings.TryClaimDailyReport(now))
             {
                 await telegram.SendTextAsync(reports.DailyReport(now), ct);
-                if (botSettings.ToLocal(now).DayOfWeek == DayOfWeek.Friday) await SendWeeklyReportAsync(now, ct);
+                if (botSettings.ToLocal(now).DayOfWeek == DayOfWeek.Friday) await SendWeeklyReportAsync(now, ct, markets);
             }
             _sentToday.RemoveWhere(k => !k.StartsWith(day));
 
@@ -152,6 +153,9 @@ public sealed class SignalWorker(
             state.Risk = reports.Risk(now);
 
             // After the state is fresh: win-back messages and the VIP morning summary (never stop the loop).
+            // Once a month (first run of a new month, on weekends too): the walk-forward check of the minimum score.
+            if (!provider.IsDemo && botSettings.TryClaimWalkForward(now)) walkForward.Start();
+
             try { await subscribers.SendDailyMessagesAsync(now, events, ct); }
             catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Daily user messages failed"); }
         }
@@ -234,11 +238,29 @@ public sealed class SignalWorker(
     }
 
     /// <summary>Weekly text report plus the live equity picture, to your own chat only.</summary>
-    public async Task SendWeeklyReportAsync(DateTime nowUtc, CancellationToken ct)
+    public async Task SendWeeklyReportAsync(DateTime nowUtc, CancellationToken ct, IReadOnlyDictionary<string, IReadOnlyList<Candle>>? markets = null)
     {
         await telegram.SendTextAsync(reports.WeeklyReport(nowUtc), ct);
         if (telegram.HasChannel && reports.PublicWeekText(nowUtc, TelegramNotifier.BotLink(await telegram.BotUsernameAsync(ct))) is { } post)
             await telegram.SendChannelAsync(post, ct);
+        // Phase 34: the week's best signal with its chart, for the channel (only when it won; never invented).
+        if (telegram.WeeklyBestOn && reports.BestOfWeek(nowUtc) is { } best)
+        {
+            try
+            {
+                var symbol = string.IsNullOrEmpty(best.Symbol) ? MainSymbol : best.Symbol;
+                var history = markets is not null && markets.TryGetValue(symbol, out var m) ? m : symbol == MainSymbol ? state.Candles : null;
+                if (history is { Count: > 0 })
+                {
+                    var upTo = (best.ClosedUtc ?? nowUtc).AddHours(2);
+                    var slice = history.Where(c => c.TimeUtc <= upTo).ToList();
+                    var settings = options.Value.Signals;
+                    var png = ChartImage.Render(slice, best, SmcOverview.Build(slice, upTo, settings.SwingStrength, settings.ProtectedStructure));
+                    await telegram.SendChannelPhotoAsync(png, ReportService.BestCaption(best, TelegramNotifier.BotLink(await telegram.BotUsernameAsync(ct))), ct);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Could not post the best signal of the week"); }
+        }
         try
         {
             var score = reports.Score();

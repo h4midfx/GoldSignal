@@ -24,6 +24,7 @@ public sealed class TelegramBot(
     SubscriberBot subscribers,
     JournalAdmin journalAdmin,
     MarketShadowService marketShadow,
+    WalkForwardService walkForward,
     AutoTradeBot autoBot,
     PropBot propBot,
     UptimeService uptime,
@@ -365,6 +366,8 @@ public sealed class TelegramBot(
             new[] { B("🔁 برگشت سیگنال باز‌نشده", "cmd:/sales refund toggle"), B("📊 پیام برگشت مشتری", "cmd:/sales winback toggle") },
             new[] { B("☀️ خلاصهٔ صبح VIP", "cmd:/sales daily toggle"), B("📣 کانال: خبر / کامل", "cmd:/sales teaser toggle") },
             new[] { B("🏆 جدول دعوت این ماه", "cmd:/leaders"), B("🏆 روشن / خاموش", "cmd:/sales leaderboard toggle"), B("✏️ جایزه‌ها", "ask:/sales prizes") },
+            new[] { B("🌙 جمع‌بندی شب", "cmd:/sales dailyclose toggle"), B("🏆 بهترین هفته در کانال", "cmd:/sales weeklybest toggle") },
+            new[] { B("🎁 تخفیف خودکار ۲۰٪", "cmd:/sales discount 20"), B("🎁 تخفیف خاموش", "cmd:/sales discount 0"), B("🤖 چک کریپتو", "cmd:/sales autocrypto toggle") },
         },
     });
 
@@ -376,6 +379,7 @@ public sealed class TelegramBot(
             new[] { B("📤 فایل CSV همهٔ سیگنال‌ها", "cmd:/export"), B("💾 پشتیبان همین حالا", "cmd:/backup") },
             new[] { B("💱 قیمت بروکر", "cmd:/offset"), B("💱 تنظیم با قیمت بروکر", "ask:/offset broker") },
             new[] { B("🧪 اجرای بک‌تست", "cmd:/backtest run"), B("🌑 BTC و بازار سایه‌ای", "cmd:/markets") },
+            new[] { B("🔬 چک ماهانهٔ استراتژی (همین حالا)", "cmd:/walkforward") },
         },
     });
 
@@ -463,6 +467,7 @@ public sealed class TelegramBot(
             ("/offset", _) => (OffsetCommand(t), Keyboard),
             ("/score", _) => (reports.ScoreText(), Keyboard),
             ("/markets", _) => marketShadow.Command(text),
+            ("/walkforward", _) => (walkForward.Command(t), Keyboard),
             ("/week", _) => (reports.WeeklyReport(DateTime.UtcNow), Keyboard),
             ("/close", _) => CloseCommand(t),
             (_, BtnClose) => CloseCommand("/close"),
@@ -586,7 +591,7 @@ public sealed class TelegramBot(
         var from = cb.GetProperty("from").GetProperty("id").GetInt64().ToString(CultureInfo.InvariantCulture);
         var data = cb.TryGetProperty("data", out var d) ? d.GetString() ?? "" : "";
         string note = "";
-        if ((data.StartsWith("buy:") || data.StartsWith("pay:"))
+        if ((data.StartsWith("buy:") || data.StartsWith("pay:") || data.StartsWith("dc:"))
             && await subscribers.HandleCallbackAsync(long.Parse(from, CultureInfo.InvariantCulture), data, ct) is { } shopNote)
         {
             note = shopNote;

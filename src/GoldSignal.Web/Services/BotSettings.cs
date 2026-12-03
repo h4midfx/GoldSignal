@@ -33,6 +33,8 @@ public sealed class BotSettings
         public string? LastReportDay { get; set; }
         public double? PriceOffset { get; set; }
         public List<string>? LiveMarkets { get; set; }
+        public int? MinScore { get; set; }
+        public string? WalkForwardMonth { get; set; }
     }
 
     private readonly string _path;
@@ -44,6 +46,9 @@ public sealed class BotSettings
     private string? _lastReportDay;
     private double _priceOffset;
     private List<string> _liveMarkets = [];
+    private int? _minScore;
+    private string? _walkForwardMonth;
+    private readonly SignalSettings _signals;
 
     public BotSettings(IOptions<AppOptions> options)
     {
@@ -62,6 +67,36 @@ public sealed class BotSettings
         _lastReportDay = saved.LastReportDay;
         _priceOffset = saved.PriceOffset ?? 0;
         _liveMarkets = saved.LiveMarkets ?? [];
+        _signals = options.Value.Signals;
+        _minScore = saved.MinScore;
+        _walkForwardMonth = saved.WalkForwardMonth;
+        if (_minScore is { } m) _signals.MinScore = m; // the one shared settings object: the worker and backtests see it
+    }
+
+    /// <summary>The minimum setup score set from Telegram (walk-forward check), or null = appsettings.</summary>
+    public int? MinScoreOverride { get { lock (_lock) return _minScore; } }
+
+    public void SetMinScore(int score)
+    {
+        lock (_lock)
+        {
+            _minScore = Math.Clamp(score, 40, 95);
+            _signals.MinScore = _minScore.Value;
+            Save();
+        }
+    }
+
+    /// <summary>True once per month (yyyy-MM), from the 1st on: time for the monthly walk-forward check.</summary>
+    public bool TryClaimWalkForward(DateTime nowUtc)
+    {
+        var month = nowUtc.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+        lock (_lock)
+        {
+            if (_walkForwardMonth == month) return false;
+            _walkForwardMonth = month;
+            Save();
+            return true;
+        }
     }
 
     /// <summary>Markets turned live from Telegram (e.g. BTC/USD after its shadow test), on top of ExtraSymbols.</summary>
@@ -200,6 +235,8 @@ public sealed class BotSettings
             LastReportDay = _lastReportDay,
             PriceOffset = _priceOffset,
             LiveMarkets = _liveMarkets,
+            MinScore = _minScore,
+            WalkForwardMonth = _walkForwardMonth,
         }, Json));
     }
 }

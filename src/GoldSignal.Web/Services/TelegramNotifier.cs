@@ -237,6 +237,15 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         if (HasChannel && !ChannelTeaser) await SendPhotoToAsync(options.Value.TelegramChannelId, png, caption, ct);
     }
 
+    /// <summary>Phase 34: true when the weekly best-signal post should go to the public channel.</summary>
+    public bool WeeklyBestOn => HasChannel && subs.Sales.WeeklyBest;
+
+    /// <summary>A picture for the public channel only (the weekly best signal).</summary>
+    public async Task SendChannelPhotoAsync(byte[] png, string caption, CancellationToken ct)
+    {
+        if (HasChannel && png.Length > 0) await SendPhotoToAsync(options.Value.TelegramChannelId, png, caption, ct);
+    }
+
     /// <summary>Sends a picture to your own chat only (reports with account results), never to the channel.</summary>
     public async Task SendPrivatePhotoAsync(byte[] png, string caption, CancellationToken ct)
     {

@@ -25,6 +25,7 @@ public sealed class SubscriberBot(
     PropBot propBot,
     MyPage myPage,
     AutoTradeStore autoAccounts,
+    TronVerifier tron,
     IOptions<AppOptions> options,
     ILogger<SubscriberBot> log)
 {
@@ -571,6 +572,103 @@ public sealed class SubscriberBot(
         _ => L(lang, "خنثی", "flat"),
     };
 
+    /// <summary>
+    /// Phase 33: who gets the automatic win-back discount: users about to leave (<see cref="UserActivity.Risk"/>) and
+    /// trial users whose free signals ran out 3+ days ago. At most once per 30 days per user.
+    /// </summary>
+    public static bool DiscountDue(Subscriber u, SalesSettings sales, DateTime nowUtc)
+    {
+        if (sales.WinBackDiscountPct <= 0 || u.Blocked || u.Gone || u.Unlimited || u.DiscountNow(nowUtc) > 0) return false;
+        if (u.LastDiscountUtc is { } last && nowUtc - last < TimeSpan.FromDays(30)) return false;
+        if (UserActivity.Risk(u, nowUtc) is not null) return true;
+        return u.OutOfCreditsUtc is { } o && nowUtc - o >= TimeSpan.FromDays(3) && u.Credits == 0 && !u.IsVip(nowUtc);
+    }
+
+    private async Task SendDiscountsAsync(List<Subscriber> users, SalesSettings sales, DateTime nowUtc, DateTime local, CancellationToken ct)
+    {
+        if (local.Hour is < 10 or >= 21) return; // not at night
+        var given = new List<string>();
+        foreach (var u in users.Where(u => DiscountDue(u, sales, nowUtc)))
+        {
+            var until = nowUtc.AddHours(Math.Clamp(sales.WinBackDiscountHours, 1, 24 * 14));
+            subs.Change(u.ChatId, s => { s.DiscountPct = Math.Clamp(sales.WinBackDiscountPct, 1, 90); s.DiscountUntilUtc = until; s.LastDiscountUtc = nowUtc; });
+            var pct = Math.Clamp(sales.WinBackDiscountPct, 1, 90);
+            var when = $"{settings.Date(until)} {settings.Time(until)}";
+            if (await tg.SendToAsync(u.ChatId, L(u.Lang,
+                    $"🎁 <b>هدیهٔ مخصوص شما: {pct}٪ تخفیف</b> روی همهٔ بسته‌ها، فقط تا {when}.\nدکمهٔ «💎 خرید سیگنال» را بزنید؛ قیمت‌ها خودکار کم شده‌اند.",
+                    $"🎁 <b>A gift for you: {pct}% off</b> all packages, only until {when}.\nTap «💎 Buy signals»; the prices are already lower."), ct, Kb(u.Lang)))
+                given.Add(Html(u.Display));
+            else subs.Change(u.ChatId, s => s.Gone = true);
+            await Task.Delay(50, ct);
+        }
+        if (given.Count > 0)
+            await tg.SendToAsync(AdminId, $"🎁 تخفیف خودکار {sales.WinBackDiscountPct}٪ برای {given.Count} کاربر: {string.Join("، ", given.Take(15))}", ct);
+    }
+
+    /// <summary>
+    /// Phase 35, the Tagesabschluss: today's signals with their result, what is still open, and tomorrow's big USD news.
+    /// "Today" is the bot's local day; a signal counts when it was sent or finished today.
+    /// </summary>
+    public static string DailyCloseText(string lang, IReadOnlyList<Signal> all, IReadOnlyList<NewsEvent> events, BotSettings settings, DateTime nowUtc)
+    {
+        var dayStart = settings.DayStartUtc(nowUtc);
+        var today = all.Where(s => !s.IsDemo && (s.CreatedUtc >= dayStart || s.ClosedUtc >= dayStart)).OrderBy(s => s.Id).ToList();
+        var sb = new StringBuilder(L(lang, $"🌙 <b>جمع‌بندی امروز</b> — {settings.Date(nowUtc)}\n", $"🌙 <b>Daily close</b> — {settings.Date(nowUtc)}\n"));
+        if (today.Count == 0)
+            sb.AppendLine(L(lang, "امروز سیگنالی نبود — ربات فقط ستاپ‌های تمیز را می‌دهد.", "No signal today — the bot only sends clean setups."));
+        foreach (var s in today)
+        {
+            var side = s.Side == Side.Buy ? L(lang, "خرید", "BUY") : L(lang, "فروش", "SELL");
+            var result = s.Status switch
+            {
+                SignalStatus.Closed when s.ResultR is { } r => (r > 0.05 ? "✅ " : r < -0.05 ? "❌ " : "➖ ") + r.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture) + "R",
+                SignalStatus.Pending => L(lang, "⏳ منتظر ورود", "⏳ waiting for entry"),
+                SignalStatus.Active => L(lang, "📈 باز", "📈 open") + (s.TpHit > 0 ? $" (TP{s.TpHit} ✅)" : ""),
+                _ => L(lang, "⚪ فعال نشد", "⚪ not filled"),
+            };
+            sb.AppendLine($"#{s.Id} {Market(s)} {side} — {result}");
+        }
+        var closed = today.Where(s => s.Status == SignalStatus.Closed && s.ResultR is not null && s.ClosedUtc >= dayStart).ToList();
+        if (closed.Count > 0)
+            sb.AppendLine(L(lang, $"\n<b>نتیجهٔ امروز: {closed.Sum(s => s.ResultR!.Value).ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R</b> (با ریسک ۱٪ ≈ همین‌قدر ٪ روی حساب)",
+                                  $"\n<b>Today: {closed.Sum(s => s.ResultR!.Value).ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R</b> (at 1% risk ≈ the same in % of the account)"));
+        var open = all.Where(s => !s.IsDemo && s.IsOpen && !today.Contains(s)).ToList();
+        foreach (var s in open)
+            sb.AppendLine(L(lang, $"📌 هنوز باز از قبل: #{s.Id} {Market(s)}", $"📌 Still open from before: #{s.Id} {Market(s)}"));
+        var tomorrow = settings.ToLocal(nowUtc).Date.AddDays(1);
+        if (tomorrow.DayOfWeek == DayOfWeek.Saturday) tomorrow = tomorrow.AddDays(2);
+        var news = events.Where(e => NewsFilter.IsHighImpactUsd(e) && settings.ToLocal(e.TimeUtc).Date == tomorrow).ToList();
+        sb.AppendLine();
+        if (news.Count == 0) sb.AppendLine(L(lang, "📰 فردا خبر مهم دالر نیست.", "📰 No big USD news next trading day."));
+        else
+        {
+            sb.AppendLine(L(lang, "📰 <b>خبرهای مهم روز معاملاتی بعد</b> (نزدیک آن سیگنال نمی‌آید):", "📰 <b>Big news next trading day</b> (no signals near it):"));
+            foreach (var e in news) sb.AppendLine($"• {settings.Time(e.TimeUtc)} — {Html(e.Title)}");
+        }
+        sb.Append(L(lang, "شب خوش 🌙", "Good night 🌙"));
+        return sb.ToString();
+    }
+
+    private async Task SendDailyCloseAsync(List<Subscriber> users, SalesSettings sales, IReadOnlyList<NewsEvent> events, DateTime nowUtc, DateTime local, CancellationToken ct)
+    {
+        if (!sales.DailyClose || local.Hour < settings.ReportHour || local.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) return;
+        var today = local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var due = users.Where(u => !u.DailyCloseOff && u.LastCloseFor != today && u.HasAccess(nowUtc)).ToList();
+        if (due.Count == 0) return;
+        var all = signals.GetAll();
+        var texts = new Dictionary<string, string>();
+        foreach (var u in due)
+        {
+            subs.Change(u.ChatId, s => s.LastCloseFor = today);
+            if (!texts.TryGetValue(u.Lang, out var text)) texts[u.Lang] = text = DailyCloseText(u.Lang, all, events, settings, nowUtc);
+            await tg.SendToAsync(u.ChatId, text, ct, JsonSerializer.Serialize(new
+            {
+                inline_keyboard = new[] { new[] { new { text = L(u.Lang, "🔕 گزارش شب نمی‌خواهم", "🔕 No evening report"), callback_data = "dc:off" } } },
+            }));
+            await Task.Delay(50, ct);
+        }
+    }
+
     /// <summary>Win-back messages and, on weekday mornings (08:00 bot time or later), the VIP summary. Each at most once.</summary>
     public async Task SendDailyMessagesAsync(DateTime nowUtc, IReadOnlyList<NewsEvent> events, CancellationToken ct)
     {
@@ -596,6 +694,8 @@ public sealed class SubscriberBot(
             }
         }
         var local = settings.ToLocal(nowUtc);
+        await SendDiscountsAsync(users, sales, nowUtc, local, ct);
+        await SendDailyCloseAsync(users, sales, events, nowUtc, local, ct);
         if (!sales.VipDaily || local.Hour < 8 || local.Hour >= 12 || local.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday || market.Result is null) return;
         var today = local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
         var texts = new Dictionary<string, string>();
@@ -620,17 +720,22 @@ public sealed class SubscriberBot(
             await tg.SendToAsync(chatId, L(lang, "🎁 فعلاً همهٔ سیگنال‌ها رایگان است؛ خرید لازم نیست.", "🎁 All signals are free for now; no need to buy."), ct, Kb(lang));
             return;
         }
+        var now = DateTime.UtcNow;
+        var pct = sub?.DiscountNow(now) ?? 0;
         var sb = new StringBuilder(L(lang, "💎 <b>خرید سیگنال</b>\n", "💎 <b>Buy signals</b>\n"));
         if (sub is not null) sb.AppendLine(AccessLine(sub));
+        if (pct > 0)
+            sb.AppendLine(L(lang, $"🎁 <b>{pct}٪ تخفیف شما</b> تا {settings.Date(sub!.DiscountUntilUtc!.Value)} {settings.Time(sub.DiscountUntilUtc.Value)} — قیمت‌های پایین کم شده‌اند.",
+                                  $"🎁 <b>Your {pct}% discount</b> until {settings.Date(sub!.DiscountUntilUtc!.Value)} {settings.Time(sub.DiscountUntilUtc.Value)} — the prices below are already lower."));
         sb.AppendLine();
         var rows = new List<object[]>();
         foreach (var p in sales.Packages)
         {
             sb.AppendLine($"• <b>{Html(p.Title)}</b> — {PackageWhat(p, lang)}");
             var row = new List<object>();
-            if (p.Stars > 0) row.Add(new { text = $"⭐ {p.Stars} Stars", callback_data = $"buy:stars:{p.Id}" });
+            if (p.Stars > 0) row.Add(new { text = $"⭐ {p.StarsWith(pct)} Stars{(pct > 0 ? $" (-{pct}%)" : "")}", callback_data = $"buy:stars:{p.Id}" });
             if (p.CryptoUsd > 0 && sales.CryptoWallet.Length > 0)
-                row.Add(new { text = $"💲 {p.CryptoUsd.ToString("0.##", CultureInfo.InvariantCulture)} USDT", callback_data = $"buy:crypto:{p.Id}" });
+                row.Add(new { text = $"💲 {p.UsdWith(pct).ToString("0.##", CultureInfo.InvariantCulture)} USDT", callback_data = $"buy:crypto:{p.Id}" });
             if (row.Count > 0) rows.Add(row.ToArray());
         }
         sb.AppendLine(L(lang, "\n⭐ Stars را مستقیم در تلگرام می‌خرید (کارت بانکی، Apple Pay، Google Pay).", "\n⭐ Stars are bought inside Telegram (card, Apple Pay, Google Pay)."));
@@ -657,6 +762,16 @@ public sealed class SubscriberBot(
             if (parts[1] == "stars") return await SendInvoiceAsync(fromId, pkg, lang, ct) ? "" : L(lang, "خطا، دوباره امتحان کنید", "Error, please try again");
             if (parts[1] == "crypto") { await StartCryptoAsync(fromId, pkg, lang, ct); return ""; }
         }
+        if (parts.Length == 2 && parts[0] == "dc")
+        {
+            var off = parts[1] == "off";
+            subs.Change(fromId, s => s.DailyCloseOff = off);
+            await tg.SendToAsync(fromId, off
+                ? L(lang, "🔕 گزارش شب خاموش شد.", "🔕 The evening report is off.")
+                : L(lang, "🔔 گزارش شب روشن شد.", "🔔 The evening report is on."), ct,
+                JsonSerializer.Serialize(new { inline_keyboard = new[] { new[] { new { text = off ? L(lang, "🔔 دوباره روشن", "🔔 Turn on again") : L(lang, "🔕 خاموش", "🔕 Turn off"), callback_data = off ? "dc:on" : "dc:off" } } } }));
+            return "";
+        }
         if (parts.Length == 3 && parts[0] == "pay" && fromId == AdminId)
             return await DecideCryptoAsync(parts[2], parts[1] == "ok", ct);
         return null;
@@ -672,7 +787,7 @@ public sealed class SubscriberBot(
             ["description"] = L(lang, $"سیگنال طلا XAUUSD — {PackageWhat(p, lang)}. مشورهٔ مالی نیست.", $"Gold XAUUSD signals — {PackageWhat(p, lang)}. Not financial advice."),
             ["payload"] = $"pkg:{p.Id}",
             ["currency"] = "XTR",
-            ["prices"] = new[] { new { label = title, amount = p.Stars } },
+            ["prices"] = new[] { new { label = title, amount = p.StarsWith(subs.Get(chatId)?.DiscountNow(DateTime.UtcNow) ?? 0) } },
         }, ct);
         return result is not null;
     }
@@ -683,8 +798,11 @@ public sealed class SubscriberBot(
         var payload = Str(q, "invoice_payload");
         var amount = q.TryGetProperty("total_amount", out var a) ? a.GetInt32() : 0;
         var pkg = payload.StartsWith("pkg:") ? subs.Sales.Packages.FirstOrDefault(p => p.Id == payload[4..]) : null;
-        var ok = pkg is not null && pkg.Stars == amount && Str(q, "currency") == "XTR";
-        var lang = q.TryGetProperty("from", out var from) && from.TryGetProperty("id", out var id) ? Lang(id.GetInt64()) : "fa";
+        var payer = q.TryGetProperty("from", out var from) && from.TryGetProperty("id", out var id) ? subs.Get(id.GetInt64()) : null;
+        // The discounted price is still accepted for 1 hour after the discount ended (the invoice was sent before).
+        var discounted = payer is { DiscountPct: > 0 } && payer.DiscountUntilUtc > DateTime.UtcNow.AddHours(-1) && pkg?.StarsWith(payer.DiscountPct) == amount;
+        var ok = pkg is not null && (pkg.Stars == amount || discounted) && Str(q, "currency") == "XTR";
+        var lang = payer?.Lang ?? "fa";
         await tg.CallAsync("answerPreCheckoutQuery", new Dictionary<string, object?>
         {
             ["pre_checkout_query_id"] = Str(q, "id"),
@@ -702,7 +820,12 @@ public sealed class SubscriberBot(
         // The package could in theory be deleted between paying and here: still give what was paid for, as 1 signal per 25 Stars.
         var (signalsAdd, days) = pkg is not null ? (pkg.Signals, pkg.Days) : (Math.Max(1, stars / 25), 0);
         var now = DateTime.UtcNow;
-        var sub = subs.Change(chatId, s => { SubscriberStore.Apply(s, signalsAdd, days, now); s.StarsPaid += stars; });
+        var sub = subs.Change(chatId, s =>
+        {
+            SubscriberStore.Apply(s, signalsAdd, days, now);
+            s.StarsPaid += stars;
+            if (pkg is not null && stars < pkg.Stars) { s.DiscountPct = 0; s.DiscountUntilUtc = null; } // the discount is used once
+        });
         subs.AddPayment(new Payment
         {
             ChatId = chatId, Method = "stars", PackageId = pkg?.Id ?? payload, Stars = stars, Reference = charge, Status = "paid", CreatedUtc = now,
@@ -721,10 +844,11 @@ public sealed class SubscriberBot(
         if (sales.CryptoWallet.Length == 0) return;
         var pay = subs.AddPayment(new Payment
         {
-            ChatId = chatId, Method = "crypto", PackageId = p.Id, Usd = p.CryptoUsd, Status = "waiting_tx", CreatedUtc = DateTime.UtcNow,
+            ChatId = chatId, Method = "crypto", PackageId = p.Id, Usd = p.UsdWith(subs.Get(chatId)?.DiscountNow(DateTime.UtcNow) ?? 0),
+            Status = "waiting_tx", CreatedUtc = DateTime.UtcNow,
         });
         lock (_lock) _awaitingTx[chatId] = pay.Id;
-        var amount = p.CryptoUsd.ToString("0.##", CultureInfo.InvariantCulture);
+        var amount = pay.Usd.ToString("0.##", CultureInfo.InvariantCulture);
         await tg.SendToAsync(chatId, L(lang,
             $"💲 <b>پرداخت با کریپتو — {Html(p.Title)}</b>\n\nمبلغ: <b>{amount} USDT</b>\nشبکه: <b>{Html(sales.CryptoNetwork)}</b>\nآدرس:\n<code>{Html(sales.CryptoWallet)}</code>\n\n" +
             "⚠️ فقط روی همین شبکه بفرستید؛ شبکهٔ اشتباه = پول گم می‌شود.\n" +
@@ -765,12 +889,63 @@ public sealed class SubscriberBot(
             await tg.SendToAsync(chatId, L(lang, "❌ این پرداخت پیدا نشد. دوباره /buy را بزنید.", "❌ Payment not found. Please use /buy again."), ct, Kb(lang));
             return;
         }
+        var sales = subs.Sales;
+        if (sales.CryptoAutoCheck && TronVerifier.IsTron(sales.CryptoNetwork) && TronVerifier.LooksLikeTxId(pay.Reference ?? ""))
+        {
+            await tg.SendToAsync(chatId, L(lang, "🔎 <b>شناسهٔ تراکنش دریافت شد.</b> ربات آن را روی بلاکچین چک می‌کند (تا چند دقیقه)...",
+                                                 "🔎 <b>Transaction ID received.</b> The bot is checking it on the blockchain (up to a few minutes)..."), ct, Kb(lang));
+            _ = Task.Run(() => AutoCheckCryptoAsync(pay, sales.CryptoWallet, CancellationToken.None));
+            return;
+        }
         await tg.SendToAsync(chatId, L(lang, "⏳ <b>شناسهٔ تراکنش دریافت شد.</b> مدیر آن را بررسی می‌کند و بعد از تأیید، بسته فعال می‌شود.",
                                              "⏳ <b>Transaction ID received.</b> The admin will check it and then activate your package."), ct, Kb(lang));
         await NotifyAdminPendingAsync(pay, ct);
     }
 
-    private async Task NotifyAdminPendingAsync(Payment pay, CancellationToken ct)
+    /// <summary>
+    /// Phase 31: looks the TX up on TronGrid now and again after 1, 3 and 6 minutes (a fresh transfer needs ~1 minute to be
+    /// confirmed). A correct transfer is approved at once; anything else goes to the admin with the reason.
+    /// </summary>
+    private async Task AutoCheckCryptoAsync(Payment pay, string wallet, CancellationToken ct)
+    {
+        var result = TronResult.Unavailable;
+        try
+        {
+            foreach (var wait in new[] { 0, 60, 120, 180 })
+            {
+                if (wait > 0) await Task.Delay(TimeSpan.FromSeconds(wait), ct);
+                result = await tron.CheckAsync(pay.Reference!, wallet, pay.Usd, pay.CreatedUtc, ct);
+                if (result is TronResult.Ok or TronResult.WrongWallet or TronResult.TooLittle or TronResult.TooOld) break;
+            }
+            if (result == TronResult.Ok)
+            {
+                await DecideCryptoAsync(pay.Id, true, ct);
+                var sub = subs.Get(pay.ChatId);
+                await tg.SendToAsync(AdminId, $"🤖💲 پرداخت کریپتو خودکار تأیید شد: {Html(sub?.Display ?? pay.ChatId.ToString(CultureInfo.InvariantCulture))} — " +
+                                              $"{pay.Usd.ToString("0.##", CultureInfo.InvariantCulture)} USDT\nTX: <code>{Html(pay.Reference ?? "")}</code>", ct);
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            log.LogWarning(ex, "Automatic crypto check failed for {Payment}", pay.Id);
+        }
+        var why = result switch
+        {
+            TronResult.WrongWallet => "به کیف پول دیگری رفته",
+            TronResult.TooLittle => "مبلغ کمتر از قیمت بسته است",
+            TronResult.TooOld => "تراکنش قدیمی‌تر از این خرید است",
+            TronResult.NotFound => "روی بلاکچین پیدا نشد (هنوز تأیید نشده یا شناسه اشتباه)",
+            _ => "TronGrid در دسترس نبود",
+        };
+        subs.ChangePayment(pay.Id, p => p.Note = "auto: " + why);
+        var lang = Lang(pay.ChatId);
+        await tg.SendToAsync(pay.ChatId, L(lang, "⏳ چک خودکار کامل نشد؛ مدیر خودش بررسی می‌کند و بعد از تأیید، بسته فعال می‌شود.",
+                                                 "⏳ The automatic check could not finish; the admin will check it and then activate your package."), ct, Kb(lang));
+        await NotifyAdminPendingAsync(pay, ct, why);
+    }
+
+    private async Task NotifyAdminPendingAsync(Payment pay, CancellationToken ct, string? autoNote = null)
     {
         var sub = subs.Get(pay.ChatId);
         var pkg = subs.Sales.Packages.FirstOrDefault(p => p.Id == pay.PackageId);
@@ -778,6 +953,7 @@ public sealed class SubscriberBot(
             $"💲 <b>پرداخت کریپتو برای بررسی</b>\nاز: {Html(sub?.Display ?? "?")} (<code>{pay.ChatId}</code>)\n" +
             $"بسته: {Html(pkg?.Title ?? pay.PackageId)} — {pay.Usd.ToString("0.##", CultureInfo.InvariantCulture)} USDT\n" +
             $"TX: <code>{Html(pay.Reference ?? "")}</code>\n\n" +
+            (autoNote is null ? "" : $"🤖 چک خودکار: {Html(autoNote)}\n") +
             "در کیف پول یا در Tronscan / Etherscan چک کنید که مبلغ درست رسیده، بعد تأیید کنید.", ct,
             JsonSerializer.Serialize(new
             {
@@ -804,7 +980,12 @@ public sealed class SubscriberBot(
         if (approve)
         {
             var now = DateTime.UtcNow;
-            var sub = subs.Change(pay.ChatId, s => { SubscriberStore.Apply(s, pkg?.Signals ?? 0, pkg?.Days ?? 0, now); s.UsdPaid += pay.Usd; });
+            var sub = subs.Change(pay.ChatId, s =>
+            {
+                SubscriberStore.Apply(s, pkg?.Signals ?? 0, pkg?.Days ?? 0, now);
+                s.UsdPaid += pay.Usd;
+                if (pkg is not null && pay.Usd < pkg.CryptoUsd) { s.DiscountPct = 0; s.DiscountUntilUtc = null; }
+            });
             await tg.SendToAsync(pay.ChatId, L(lang, "✅ <b>پرداخت شما تأیید شد. ممنون!</b>\n", "✅ <b>Your payment is confirmed. Thank you!</b>\n") + (sub is null ? "" : AccessLine(sub)), ct, Kb(lang));
             await RewardReferralAsync(pay.ChatId, ct);
             return "✅ تأیید شد";
@@ -1125,6 +1306,11 @@ public sealed class SubscriberBot(
                 case "network": s.CryptoNetwork = rest.Trim(); break;
                 case "support": s.SupportContact = rest.Trim(); break;
                 case "teaser" when parts.Length == 3: s.ChannelTeaser = Switch(parts[2], s.ChannelTeaser); break;
+                case "autocrypto" when parts.Length == 3: s.CryptoAutoCheck = Switch(parts[2], s.CryptoAutoCheck); break;
+                case "discount" when parts.Length == 3 && int.TryParse(parts[2], out var disc) && disc is >= 0 and <= 90: s.WinBackDiscountPct = disc; break;
+                case "discounthours" when parts.Length == 3 && int.TryParse(parts[2], out var dh) && dh is >= 1 and <= 336: s.WinBackDiscountHours = dh; break;
+                case "weeklybest" when parts.Length == 3: s.WeeklyBest = Switch(parts[2], s.WeeklyBest); break;
+                case "dailyclose" when parts.Length == 3: s.DailyClose = Switch(parts[2], s.DailyClose); break;
                 case "refund" when parts.Length == 3: s.RefundUntriggered = Switch(parts[2], s.RefundUntriggered); break;
                 case "winback" when parts.Length == 3: s.WinBack = Switch(parts[2], s.WinBack); break;
                 case "daily" when parts.Length == 3: s.VipDaily = Switch(parts[2], s.VipDaily); break;
@@ -1162,12 +1348,16 @@ public sealed class SubscriberBot(
         sb.AppendLine($"سیگنال آزمایشی برای کاربر جدید: <b>{s.TrialSignals}</b> (<code>/sales trial 5</code>)");
         sb.AppendLine($"کیف پول: <code>{Html(s.CryptoWallet.Length > 0 ? s.CryptoWallet : "— (کریپتو خاموش)")}</code> (<code>/sales wallet آدرس</code>)");
         sb.AppendLine($"شبکه: {Html(s.CryptoNetwork)} (<code>/sales network USDT TRC20 (Tron)</code>)");
+        sb.AppendLine($"🤖 چک خودکار تراکنش TRC20: <b>{OnOff(s.CryptoAutoCheck)}</b>");
         sb.AppendLine($"پشتیبانی: {Html(s.SupportContact.Length > 0 ? s.SupportContact : "—")} (<code>/sales support @name</code>)");
         sb.AppendLine($"جایزهٔ دعوت: <b>{s.ReferralBonus}</b> سیگنال برای هر دوستی که خرید کند (<code>/sales referral 3</code>)");
         sb.AppendLine($"کانال عمومی: <b>{(s.ChannelTeaser ? "فقط خبر سیگنال + نتیجه" : "سیگنال کامل")}</b> (<code>/sales teaser on</code> · <code>off</code>)");
         sb.AppendLine($"برگشت سیگنال وقتی لیمیت باز نشد: <b>{OnOff(s.RefundUntriggered)}</b>");
         sb.AppendLine($"پیام «از وقتی سیگنال‌هایت تمام شد ربات چه کرد»: <b>{OnOff(s.WinBack)}</b>");
         sb.AppendLine($"خلاصهٔ صبح برای VIP: <b>{OnOff(s.VipDaily)}</b>");
+        sb.AppendLine($"🌙 جمع‌بندی شب برای اعضا: <b>{OnOff(s.DailyClose)}</b> (ساعت گزارش روزانه)");
+        sb.AppendLine($"🎁 تخفیف خودکار برای کاربرانی که دارند می‌روند: <b>{(s.WinBackDiscountPct > 0 ? $"{s.WinBackDiscountPct}٪ برای {s.WinBackDiscountHours} ساعت" : "خاموش")}</b> (<code>/sales discount 20</code> · <code>/sales discounthours 48</code> · ۰ = خاموش)");
+        sb.AppendLine($"🏆 بهترین سیگنال هفته در کانال (جمعه): <b>{OnOff(s.WeeklyBest)}</b>");
         sb.AppendLine($"🏆 مسابقهٔ دعوت ماهانه: <b>{OnOff(s.Leaderboard)}</b> — جایزه‌ها: {string.Join(" / ", s.LeaderboardPrizes)} سیگنال (<code>/sales prizes 10 5 3</code>)");
         sb.AppendLine("\n<b>بسته‌ها:</b>");
         foreach (var p in s.Packages)

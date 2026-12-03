@@ -17,6 +17,11 @@ public sealed class SalesPackage
     public int Stars { get; set; }
     /// <summary>Price in USDT for crypto (0 = not sold for crypto).</summary>
     public double CryptoUsd { get; set; }
+
+    /// <summary>Stars after a discount in percent (at least 1 Star).</summary>
+    public int StarsWith(int discountPct) => discountPct <= 0 || Stars <= 0 ? Stars : Math.Max(1, (int)Math.Round(Stars * (100 - discountPct) / 100.0));
+    /// <summary>USDT after a discount in percent, to the cent.</summary>
+    public double UsdWith(int discountPct) => discountPct <= 0 ? CryptoUsd : Math.Round(CryptoUsd * (100 - discountPct) / 100.0, 2);
 }
 
 /// <summary>A code users type (/promo CODE) for free signals or VIP days.</summary>
@@ -41,6 +46,8 @@ public sealed class SalesSettings
     /// <summary>USDT wallet address for crypto payments. Empty = no crypto option.</summary>
     public string CryptoWallet { get; set; } = "";
     public string CryptoNetwork { get; set; } = "USDT TRC20 (Tron)";
+    /// <summary>TRC20 only: check the TX on the blockchain and approve a correct payment at once (else the admin decides).</summary>
+    public bool CryptoAutoCheck { get; set; } = true;
     /// <summary>Who users contact for help with payments (shown in /paysupport), for example "@your_name".</summary>
     public string SupportContact { get; set; } = "";
     /// <summary>Free signals for a user when a friend they invited makes a first payment (0 = no reward).</summary>
@@ -61,6 +68,13 @@ public sealed class SalesSettings
     public bool RefundUntriggered { get; set; } = true;
     /// <summary>3 days after a user's signals run out, show what the bot did since (only when it made money).</summary>
     public bool WinBack { get; set; } = true;
+    /// <summary>Phase 33: one-time discount (percent, 0 = off) for users about to leave, valid for <see cref="WinBackDiscountHours"/>.</summary>
+    public int WinBackDiscountPct { get; set; } = 20;
+    public int WinBackDiscountHours { get; set; } = 48;
+    /// <summary>Phase 34: every Friday the week's best signal (chart + result) goes to the public channel.</summary>
+    public bool WeeklyBest { get; set; } = true;
+    /// <summary>Phase 35: the evening "Tagesabschluss" for users with access (each can turn it off).</summary>
+    public bool DailyClose { get; set; } = true;
     /// <summary>A short market summary every weekday morning for VIP members.</summary>
     public bool VipDaily { get; set; } = true;
     /// <summary>Most subscriber accounts connected at once (each costs a MetaApi fee).</summary>
@@ -127,10 +141,19 @@ public sealed class Subscriber
     public string? LastDailyFor { get; set; }
     /// <summary>The user's prop-firm challenge (null = off): caps the risk and says when to skip a signal.</summary>
     public PropRules? Prop { get; set; }
+    /// <summary>Personal discount on all packages until <see cref="DiscountUntilUtc"/> (win-back), used once.</summary>
+    public int DiscountPct { get; set; }
+    public DateTime? DiscountUntilUtc { get; set; }
+    public DateTime? LastDiscountUtc { get; set; }
+    /// <summary>Local date (yyyy-MM-dd) of the last evening Tagesabschluss, and whether the user turned it off.</summary>
+    public string? LastCloseFor { get; set; }
+    public bool DailyCloseOff { get; set; }
     /// <summary>Secret key of the user's private web page (/me/{key}); null = not made yet.</summary>
     public string? WebKey { get; set; }
 
     public bool IsVip(DateTime nowUtc) => Unlimited || VipUntilUtc > nowUtc;
+    /// <summary>The discount in percent that applies right now (0 = none).</summary>
+    public int DiscountNow(DateTime nowUtc) => DiscountPct > 0 && DiscountUntilUtc > nowUtc ? DiscountPct : 0;
     public bool HasAccess(DateTime nowUtc) => !Blocked && (IsVip(nowUtc) || Credits > 0);
     public string Display => Username is { Length: > 0 } u ? "@" + u : Name.Length > 0 ? Name : ChatId.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }

@@ -99,6 +99,25 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
         return sb.ToString();
     }
 
+    /// <summary>Phase 34: the week's best finished winning signal (last 7 days), or null.</summary>
+    public static Signal? BestOfWeek(IEnumerable<Signal> all, DateTime weekStartUtc) =>
+        all.Where(s => !s.IsDemo && s.Status == SignalStatus.Closed && s.ResultR > 0 && s.ClosedUtc >= weekStartUtc)
+           .OrderByDescending(s => s.ResultR).ThenBy(s => s.Id).FirstOrDefault();
+
+    public Signal? BestOfWeek(DateTime nowUtc) => BestOfWeek(store.GetAll(), settings.DayStartUtc(nowUtc).AddDays(-6));
+
+    /// <summary>Plain-text caption (photo captions are sent without HTML) for the best signal of the week.</summary>
+    public static string BestCaption(Signal s, string botLink)
+    {
+        static string P(double x) => x.ToString("0.##", CultureInfo.InvariantCulture);
+        var tp = s.TpHit >= 3 ? "TP3" : s.TpHit == 2 ? "TP2" : s.TpHit == 1 ? "TP1" : "";
+        return $"🏆 بهترین سیگنال این هفته — #{s.Id} {SignalTexts.Market(s)} {(s.Side == Side.Buy ? "خرید" : "فروش")}\n" +
+               $"ورود {P(s.Entry)} | حد ضرر {P(s.StopLoss)}{(tp.Length > 0 ? $" | {tp} رسید ✅" : "")}\n" +
+               $"نتیجه: +{P(s.ResultR!.Value)}R (با ریسک ۱٪ ≈ +{P(s.ResultR.Value)}٪ روی حساب)\n" +
+               "همهٔ سیگنال‌ها، برد و باخت، در گزارش هفته شمرده شده‌اند." +
+               (botLink.Length > 0 ? $"\n\n💎 سیگنال‌های بعدی را زنده بگیرید: {botLink}" : "");
+    }
+
     /// <summary>
     /// The weekly results post for the public channel: every real signal of the last 7 days with the bot's result
     /// (wins and losses), no account money. Null when there were no signals.

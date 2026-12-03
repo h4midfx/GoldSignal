@@ -49,10 +49,14 @@ builder.Services.AddSingleton<SubscriberBot>();
 builder.Services.AddSingleton<ShadowService>();
 builder.Services.AddSingleton<MarketShadowService>();
 builder.Services.AddSingleton<JournalAdmin>();
+builder.Services.AddSingleton<WalkForwardService>();
 builder.Services.AddHttpClient("metaapi", c => c.Timeout = TimeSpan.FromSeconds(60));
 builder.Services.AddSingleton(sp => new MetaApiClient(
     sp.GetRequiredService<IHttpClientFactory>().CreateClient("metaapi"),
     sp.GetRequiredService<IOptions<AppOptions>>(), sp.GetRequiredService<ILogger<MetaApiClient>>()));
+builder.Services.AddHttpClient("tron", c => c.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddSingleton(sp => new TronVerifier(
+    sp.GetRequiredService<IHttpClientFactory>().CreateClient("tron"), sp.GetRequiredService<ILogger<TronVerifier>>()));
 builder.Services.AddSingleton(sp => new AutoTradeStore(sp.GetRequiredService<IOptions<AppOptions>>()));
 builder.Services.AddSingleton<AutoTrader>();
 builder.Services.AddSingleton<AutoTradeBot>();

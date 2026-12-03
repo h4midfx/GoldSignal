@@ -100,7 +100,8 @@ public sealed class BacktestService(ICandleProvider provider, IOptions<AppOption
         }
     }
 
-    private async Task<IReadOnlyList<Candle>> LoadHistoryAsync()
+    /// <summary>The ~1.5 years of 15-minute history, from the 1-day cache or downloaded (also used by the walk-forward check).</summary>
+    public async Task<IReadOnlyList<Candle>> LoadHistoryAsync()
     {
         if (File.Exists(HistoryPath) && DateTime.UtcNow - File.GetLastWriteTimeUtc(HistoryPath) < TimeSpan.FromDays(1))
         {
