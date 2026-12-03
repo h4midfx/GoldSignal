@@ -174,6 +174,8 @@ public sealed class SignalWorker(
     public async Task SendWeeklyReportAsync(DateTime nowUtc, CancellationToken ct)
     {
         await telegram.SendTextAsync(reports.WeeklyReport(nowUtc), ct);
+        if (telegram.HasChannel && reports.PublicWeekText(nowUtc, TelegramNotifier.BotLink(await telegram.BotUsernameAsync(ct))) is { } post)
+            await telegram.SendChannelAsync(post, ct);
         try
         {
             var score = reports.Score();

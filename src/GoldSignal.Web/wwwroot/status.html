@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Gold signals — live status</title>
+  <style>
+    :root { color-scheme: dark; --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --text:#e6e8ec; --muted:#9aa3b2; --good:#3fb950; --bad:#f85149; --gold:#e3b341; }
+    * { box-sizing: border-box; }
+    body { margin:0; font:15px/1.5 system-ui, "Segoe UI", Tahoma, sans-serif; background:var(--bg); color:var(--text); }
+    main { max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }
+    h1 { font-size: 22px; margin: 0 0 4px; color: var(--gold); }
+    .sub { color: var(--muted); margin: 0 0 20px; }
+    .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 20px; }
+    .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; }
+    .card b { display:block; font-size: 20px; }
+    .card span { color: var(--muted); font-size: 13px; }
+    .dot { display:inline-block; width:10px; height:10px; border-radius:50%; margin-inline-end:6px; }
+    table { width:100%; border-collapse: collapse; background:var(--card); border:1px solid var(--line); border-radius:10px; overflow:hidden; }
+    th, td { padding: 8px 10px; border-bottom:1px solid var(--line); text-align: start; font-size: 14px; }
+    th { color: var(--muted); font-weight: 600; }
+    td.num { direction: ltr; text-align: end; font-variant-numeric: tabular-nums; }
+    .good { color: var(--good); } .bad { color: var(--bad); } .muted { color: var(--muted); }
+    a.btn { display:inline-block; margin: 4px 0 20px; padding: 10px 16px; background: var(--gold); color:#111; border-radius: 8px; text-decoration:none; font-weight:700; }
+    footer { color: var(--muted); font-size: 13px; margin-top: 20px; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>🟡 سیگنال طلا — وضعیت زنده</h1>
+  <p class="sub">Gold (XAUUSD) signal bot — live status. همهٔ سیگنال‌های تمام‌شده، با برد و باخت.</p>
+  <div id="cta"></div>
+  <div class="grid" id="cards"><div class="card"><span>…</span></div></div>
+  <h2 style="font-size:17px">نمودار نتیجه <span class="muted" style="font-size:13px">(Results in R, all signals)</span></h2>
+  <div class="card" id="chart" style="margin-bottom:20px"></div>
+  <h2 style="font-size:17px">سیگنال‌های تمام‌شده <span class="muted" style="font-size:13px">(Finished signals)</span></h2>
+  <table>
+    <thead><tr><th>#</th><th>بازار</th><th>جهت</th><th>تاریخ</th><th>نتیجه</th><th class="num">ورود / SL</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+  <footer>
+    1R = فاصلهٔ ورود تا حد ضرر (1R = the distance from entry to stop loss). سیگنال‌های باز اینجا نشان داده نمی‌شوند.<br>
+    ⚠️ مشورهٔ مالی نیست. نتیجهٔ گذشته تضمین آینده نیست. Not financial advice; past results do not guarantee future results.
+  </footer>
+</main>
+<script>
+  const fmtR = r => (r > 0 ? '+' : '') + (Math.round(r * 100) / 100) + 'R';
+  const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const date = iso => new Date(iso).toLocaleDateString('fa-AF-u-nu-latn', { month: 'short', day: 'numeric' });
+
+  // Running total in R after each closed signal, as an SVG line (starts at 0).
+  function chart(curve) {
+    if (!curve.length) return '<span class="muted">نمودار بعد از اولین سیگنال بسته‌شده نشان داده می‌شود.</span>';
+    const W = 800, H = 240, P = 36;
+    const pts = [0, ...curve.map(c => c.totalR)];
+    const lo = Math.min(0, ...pts), hi = Math.max(0, ...pts), span = (hi - lo) || 1;
+    const x = i => P + (W - 2 * P) * (pts.length === 1 ? 0 : i / (pts.length - 1));
+    const y = v => H - P - (H - 2 * P) * (v - lo) / span;
+    const line = pts.map((v, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(' ');
+    const last = pts[pts.length - 1], color = last >= 0 ? 'var(--good)' : 'var(--bad)';
+    const dots = pts.slice(1).map((v, i) => `<circle cx="${x(i + 1)}" cy="${y(v)}" r="3" fill="${color}"><title>#${i + 1}: ${fmtR(v)}</title></circle>`).join('');
+    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;direction:ltr" role="img" aria-label="Total R over time">
+      <line x1="${P}" x2="${W - P}" y1="${y(0)}" y2="${y(0)}" stroke="var(--line)" stroke-dasharray="4 4"/>
+      <text x="${P - 6}" y="${y(0) + 4}" fill="var(--muted)" font-size="12" text-anchor="end">0</text>
+      <text x="${P - 6}" y="${y(hi) + 4}" fill="var(--muted)" font-size="12" text-anchor="end">${hi > 0 ? fmtR(hi) : ''}</text>
+      <text x="${P - 6}" y="${y(lo) + 4}" fill="var(--muted)" font-size="12" text-anchor="end">${lo < 0 ? fmtR(lo) : ''}</text>
+      <path d="${line}" fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round"/>${dots}
+      <text x="${W - P}" y="${y(last) - 8}" fill="${color}" font-size="13" font-weight="700" text-anchor="end">${fmtR(last)}</text>
+    </svg>`;
+  }
+
+  async function load() {
+    const res = await fetch('/api/public/status');
+    if (!res.ok) return;
+    const d = await res.json();
+    const s = d.score;
+    const ago = d.lastRunUtc ? Math.round((Date.now() - new Date(d.lastRunUtc)) / 60000) : null;
+    const runDot = `<i class="dot" style="background:${d.running ? 'var(--good)' : 'var(--bad)'}"></i>`;
+    document.getElementById('cards').innerHTML = [
+      [runDot + (d.running ? 'روشن' : 'خاموش'), ago === null ? 'هنوز اجرا نشده' : `آخرین بررسی: ${ago} دقیقه پیش`],
+      [d.marketOpen ? 'باز' : 'بسته', 'بازار طلا'],
+      [s.trades, `معامله از ${date(s.sinceUtc)}`],
+      [s.trades ? s.winRate.toFixed(1) + '٪' : '—', 'درصد برد'],
+      [s.trades ? `<span class="${s.totalR >= 0 ? 'good' : 'bad'}" style="font-size:20px">${fmtR(s.totalR)}</span>` : '—', 'مجموع نتیجه'],
+      [d.openSignals, 'سیگنال باز (برای اعضا)'],
+    ].map(([v, l]) => `<div class="card"><b>${v}</b><span>${l}</span></div>`).join('');
+    document.getElementById('chart').innerHTML = chart(d.curve);
+    if (d.bot) document.getElementById('cta').innerHTML = `<a class="btn" href="${esc(d.bot)}" rel="noopener">💎 گرفتن سیگنال‌ها در تلگرام — Get the signals</a>`;
+    const rows = d.finished.map(x => {
+      const p = v => v.toFixed(x.priceDigits);
+      let res = '<span class="muted">⚪ فعال نشد</span>';
+      if (x.status === 'Closed' && x.resultR !== null)
+        res = `<span class="${x.resultR > 0 ? 'good' : x.resultR < 0 ? 'bad' : 'muted'}">${x.resultR > 0 ? '✅' : x.resultR < 0 ? '❌' : '➖'} ${fmtR(x.resultR)}</span>`;
+      return `<tr><td>${x.id}</td><td>${esc(x.market)}</td><td>${x.side === 'Buy' ? 'خرید' : 'فروش'}</td><td>${date(x.createdUtc)}</td><td>${res}</td><td class="num">${p(x.entry)} / ${p(x.stopLoss)}</td></tr>`;
+    });
+    document.getElementById('rows').innerHTML = rows.join('') || '<tr><td colspan="6" class="muted">هنوز سیگنال تمام‌شده‌ای نیست.</td></tr>';
+  }
+  load();
+  setInterval(load, 60000);
+</script>
+</body>
+</html>

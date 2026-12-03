@@ -707,6 +707,7 @@ public sealed class SubscriberBot(
         "/broadcast متن — پیام به همهٔ کاربران\n" +
         "/sales — تنظیمات فروش (قیمت‌ها، آزمایشی، کیف پول)\n" +
         "/sales referral 3 — جایزهٔ دعوت (سیگنال)\n" +
+        "/sales teaser on|off — کانال فقط خبر سیگنال و نتیجه بگیرد، یا سیگنال کامل\n" +
         "/promo add GOLD5 5 100 — کد ۵ سیگنال برای ۱۰۰ نفر (یا 7d = روز VIP)\n" +
         "/promo list · /promo del GOLD5\n" +
         "(کاربر = @username یا شمارهٔ چت)";
@@ -871,6 +872,7 @@ public sealed class SubscriberBot(
                 case "wallet": s.CryptoWallet = rest.Trim(); break;
                 case "network": s.CryptoNetwork = rest.Trim(); break;
                 case "support": s.SupportContact = rest.Trim(); break;
+                case "teaser" when parts.Length == 3: s.ChannelTeaser = parts[2] == "on"; break;
                 case "referral" when parts.Length == 3 && int.TryParse(parts[2], out var bonus): s.ReferralBonus = bonus; break;
                 case "delpack" when parts.Length == 3: s.Packages.RemoveAll(p => p.Id == parts[2]); break;
                 case "pack" when parts.Length >= 6:
@@ -901,6 +903,7 @@ public sealed class SubscriberBot(
         sb.AppendLine($"شبکه: {Html(s.CryptoNetwork)} (<code>/sales network USDT TRC20 (Tron)</code>)");
         sb.AppendLine($"پشتیبانی: {Html(s.SupportContact.Length > 0 ? s.SupportContact : "—")} (<code>/sales support @name</code>)");
         sb.AppendLine($"جایزهٔ دعوت: <b>{s.ReferralBonus}</b> سیگنال برای هر دوستی که خرید کند (<code>/sales referral 3</code>)");
+        sb.AppendLine($"کانال عمومی: <b>{(s.ChannelTeaser ? "فقط خبر سیگنال + نتیجه" : "سیگنال کامل")}</b> (<code>/sales teaser on</code> · <code>off</code>)");
         sb.AppendLine("\n<b>بسته‌ها:</b>");
         foreach (var p in s.Packages)
             sb.AppendLine($"• <code>{Html(p.Id)}</code> {Html(p.Title)}: {PackageWhat(p)} — ⭐{p.Stars} · {p.CryptoUsd.ToString("0.##", CultureInfo.InvariantCulture)} USDT");

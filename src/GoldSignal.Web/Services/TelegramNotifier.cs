@@ -10,7 +10,7 @@ namespace GoldSignal.Web.Services;
 /// Sends signals and trade updates to your Telegram chat, written in Dari. When TelegramChannelId is set, a copy of
 /// every signal, chart and trade update also goes to that public channel so other people can follow.
 /// </summary>
-public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> options, BotSettings settings, ILogger<TelegramNotifier> log)
+public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> options, BotSettings settings, SubscriberStore subs, ILogger<TelegramNotifier> log)
 {
     public static readonly IReadOnlyDictionary<string, string> ReasonsDari = new Dictionary<string, string>
     {
@@ -34,10 +34,67 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
     /// <summary>True when a public channel is set that also gets signals and trade updates.</summary>
     public bool HasChannel => IsConfigured && !string.IsNullOrWhiteSpace(options.Value.TelegramChannelId);
 
+    /// <summary>
+    /// True when signals are sold and the channel should only get teasers: "new signal for members" with a link to
+    /// the bot, and the full levels once the trade is over (so the channel shows every result, wins and losses).
+    /// </summary>
+    public bool ChannelTeaser => HasChannel && subs.Sales is { Enabled: true, ChannelTeaser: true };
+
     public async Task SendNewSignalAsync(Signal s, CancellationToken ct)
     {
         await SendAsync(NewSignalText(s, forChannel: false), ct, JournalButtons(s.Id));
-        if (HasChannel) await SendAsync(NewSignalText(s, forChannel: true), ct, chatId: options.Value.TelegramChannelId);
+        if (!HasChannel || s.IsDemo && ChannelTeaser) return;
+        await SendAsync(ChannelTeaser ? TeaserText(s, await BotUsernameAsync(ct), subs.Sales.TrialSignals) : NewSignalText(s, forChannel: true),
+                        ct, chatId: options.Value.TelegramChannelId);
+    }
+
+    private string? _botUsername;
+
+    /// <summary>The bot's @username, asked from Telegram once.</summary>
+    public async Task<string?> BotUsernameAsync(CancellationToken ct)
+    {
+        if (_botUsername is not null) return _botUsername;
+        if (await CallAsync("getMe", new { }, ct) is { } me && me.TryGetProperty("username", out var u)) _botUsername = u.GetString();
+        return _botUsername;
+    }
+
+    /// <summary>Link to the bot, or "" when the username is unknown.</summary>
+    public static string BotLink(string? botUsername) => string.IsNullOrEmpty(botUsername) ? "" : $"https://t.me/{botUsername}";
+
+    /// <summary>The channel post for a new signal in teaser mode: side and score, no levels.</summary>
+    public static string TeaserText(Signal s, string? botUsername, int trialSignals)
+    {
+        var buy = s.Side == Side.Buy;
+        var link = BotLink(botUsername);
+        return $"🔔 <b>سیگنال جدید {(buy ? "خرید 🟢" : "فروش 🔴")} {SignalTexts.Market(s)}</b> همین حالا برای اعضا فرستاده شد (امتیاز {s.Score}/100).\n" +
+               "ورود، حد ضرر و حد سودها در ربات است" + (link.Length > 0 ? $": {link}" : ".") + "\n" +
+               (trialSignals > 0 ? $"🎁 اعضای جدید {trialSignals} سیگنال آزمایشی رایگان می‌گیرند.\n" : "") +
+               "نتیجهٔ این سیگنال (برد یا باخت) بعد از بسته شدن همین‌جا گذاشته می‌شود.\n\n" +
+               $"🔔 New {(buy ? "BUY" : "SELL")} {SignalTexts.Market(s)} signal sent to members." + (link.Length > 0 ? $" Get it: {link}" : "");
+    }
+
+    /// <summary>
+    /// The channel post for a trade update in teaser mode. TP hits are shown; when the trade is over, the full
+    /// levels are shown too, so anyone can check the result on a chart.
+    /// </summary>
+    public static string TeaserUpdate(Signal s, string text, string? botUsername)
+    {
+        var sb = new StringBuilder(UpdateMessage(s, text));
+        if (!s.IsOpen)
+        {
+            var d = s.PriceDigits;
+            string F(double v) => v.ToString("F" + d, CultureInfo.InvariantCulture);
+            sb.Append($"\n\n📋 سطح‌های این سیگنال: ورود {F(s.Entry)} | حد ضرر {F(s.StopLoss)} | TP1 {F(s.Tp1)} | TP2 {F(s.Tp2)} | TP3 {F(s.Tp3)}");
+        }
+        var link = BotLink(botUsername);
+        if (link.Length > 0) sb.Append($"\n\n💎 سیگنال‌های بعدی را زودتر بگیرید: {link}");
+        return sb.ToString();
+    }
+
+    /// <summary>Sends to the public channel only (weekly results), if one is set.</summary>
+    public async Task SendChannelAsync(string html, CancellationToken ct)
+    {
+        if (HasChannel) await SendAsync(html, ct, chatId: options.Value.TelegramChannelId);
     }
 
     /// <summary>
@@ -134,7 +191,9 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         // In your own chat: a button to save your own close price, until you have.
         await SendAsync(message, ct, s.Taken != false && s.MyResultR is null && !s.IsDemo && s.Status is SignalStatus.Active or SignalStatus.Closed
             ? CloseButton(s.Id) : null);
-        if (HasChannel) await SendAsync(message, ct, chatId: options.Value.TelegramChannelId);
+        if (!HasChannel) return;
+        if (!ChannelTeaser) await SendAsync(message, ct, chatId: options.Value.TelegramChannelId);
+        else if (!s.IsDemo) await SendAsync(TeaserUpdate(s, text, await BotUsernameAsync(ct)), ct, chatId: options.Value.TelegramChannelId);
     }
 
     /// <summary>The Dari message for a change in a signal's state, or null when there is nothing to say.</summary>
@@ -173,7 +232,8 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
     {
         if (!IsConfigured || png.Length == 0) return;
         await SendPhotoToAsync(options.Value.TelegramChatId, png, caption, ct);
-        if (HasChannel) await SendPhotoToAsync(options.Value.TelegramChannelId, png, caption, ct);
+        // The chart shows the entry zone, so in teaser mode it stays with members.
+        if (HasChannel && !ChannelTeaser) await SendPhotoToAsync(options.Value.TelegramChannelId, png, caption, ct);
     }
 
     /// <summary>Sends a picture to your own chat only (reports with account results), never to the channel.</summary>

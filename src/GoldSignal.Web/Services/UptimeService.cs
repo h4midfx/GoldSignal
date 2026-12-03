@@ -49,6 +49,18 @@ public sealed class UptimeService(SignalStore store, BotSettings settings, IOpti
                "معامله‌های باز را روی چارت بروکر خودتان چک کنید. برای ۲۴ ساعته: docs/DEPLOY.md";
     }
 
+    /// <summary>When the signal check last ran, or null if never.</summary>
+    public DateTime? LastBeatUtc()
+    {
+        try
+        {
+            return File.Exists(HeartbeatPath) &&
+                   DateTime.TryParse(File.ReadAllText(HeartbeatPath).Trim(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var t)
+                ? t.ToUniversalTime() : null;
+        }
+        catch (IOException) { return null; }
+    }
+
     public void Beat(DateTime nowUtc)
     {
         try { File.WriteAllText(HeartbeatPath, nowUtc.ToString("O", CultureInfo.InvariantCulture)); }

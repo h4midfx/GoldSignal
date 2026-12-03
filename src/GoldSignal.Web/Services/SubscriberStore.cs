@@ -44,13 +44,24 @@ public sealed class SalesSettings
     public string SupportContact { get; set; } = "";
     /// <summary>Free signals for a user when a friend they invited makes a first payment (0 = no reward).</summary>
     public int ReferralBonus { get; set; } = 3;
+    /// <summary>
+    /// When selling and a public channel is set: the channel gets only a short "new signal for members" post with a
+    /// link to the bot, and the full levels once the trade is over. false = the channel gets every signal in full.
+    /// </summary>
+    public bool ChannelTeaser { get; set; } = true;
+    /// <summary>Which built-in packages were already added to this file (so a deleted one is not added again).</summary>
+    public int DefaultsVersion { get; set; }
     public List<PromoCode> Promos { get; set; } = [];
     public List<SalesPackage> Packages { get; set; } =
     [
         new() { Id = "s10", Title = "۱۰ سیگنال", Signals = 10, Stars = 250, CryptoUsd = 10 },
         new() { Id = "s30", Title = "۳۰ سیگنال", Signals = 30, Stars = 600, CryptoUsd = 25 },
         new() { Id = "vip30", Title = "VIP یک ماه (نامحدود)", Days = 30, Stars = 1500, CryptoUsd = 50 },
+        Vip90,
     ];
+
+    /// <summary>3 months of VIP for the price of about 2.4 months (20% off).</summary>
+    public static SalesPackage Vip90 => new() { Id = "vip90", Title = "VIP سه ماه (۲۰٪ ارزان‌تر)", Days = 90, Stars = 3600, CryptoUsd = 120 };
 }
 
 public sealed class Subscriber
@@ -138,6 +149,12 @@ public sealed class SubscriberStore
     {
         _path = path;
         _data = File.Exists(path) ? JsonSerializer.Deserialize<Saved>(File.ReadAllText(path), Json) ?? new() : new();
+        if (_data.Sales.DefaultsVersion < 2)
+        {
+            // Files from before the 3-month package: add it once.
+            if (_data.Sales.Packages.All(p => p.Id != "vip90")) _data.Sales.Packages.Add(SalesSettings.Vip90);
+            _data.Sales.DefaultsVersion = 2;
+        }
     }
 
     public SalesSettings Sales { get { lock (_lock) return Clone(_data.Sales); } }
@@ -154,6 +171,7 @@ public sealed class SubscriberStore
         if (s.Promos.Select(p => p.Code.ToUpperInvariant()).Distinct().Count() != s.Promos.Count) return "Promo codes must be different";
         lock (_lock)
         {
+            s.DefaultsVersion = Math.Max(s.DefaultsVersion, _data.Sales.DefaultsVersion);
             _data.Sales = Clone(s);
             Save();
         }

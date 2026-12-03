@@ -45,6 +45,18 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
         return sb.ToString();
     }
 
+    /// <summary>Running total in R of every real closed signal since the current settings went live (the bot's results, for the public page).</summary>
+    public IReadOnlyList<(DateTime TimeUtc, double TotalR)> PublicCurve()
+    {
+        var since = options.Value.StrategySince.ToUniversalTime();
+        var total = 0.0;
+        return store.GetAll()
+            .Where(s => !s.IsDemo && s.CreatedUtc >= since && s.Status == SignalStatus.Closed && s.ResultR is not null && s.ClosedUtc is not null)
+            .OrderBy(s => s.ClosedUtc)
+            .Select(s => (s.ClosedUtc!.Value, Math.Round(total += s.ResultR!.Value, 2)))
+            .ToList();
+    }
+
     /// <summary>Running total in R of the counted, closed signals since the current settings went live, oldest first.</summary>
     public IReadOnlyList<(DateTime TimeUtc, double TotalR)> EquityCurve()
     {
@@ -84,6 +96,40 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
         var r = Risk(nowUtc);
         sb.AppendLine($"💰 حساب: <b>{M(r.Equity)}</b> (کل: {Signed(r.TotalPnl)})\n");
         sb.Append(ScoreText());
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// The weekly results post for the public channel: every real signal of the last 7 days with the bot's result
+    /// (wins and losses), no account money. Null when there were no signals.
+    /// </summary>
+    public string? PublicWeekText(DateTime nowUtc, string botLink)
+    {
+        var from = settings.DayStartUtc(nowUtc).AddDays(-6);
+        var week = store.GetAll().Where(s => !s.IsDemo && s.CreatedUtc >= from).OrderBy(s => s.Id).ToList();
+        if (week.Count == 0) return null;
+        var sb = new StringBuilder($"🗓 <b>نتیجهٔ سیگنال‌های این هفته</b> ({settings.Date(from)} تا {settings.Date(nowUtc)})\n\n");
+        foreach (var s in week)
+        {
+            var side = s.Side == Side.Buy ? "خرید" : "فروش";
+            var result = s.Status switch
+            {
+                SignalStatus.Closed when s.ResultR is { } r => (r > 0 ? "✅ " : r < 0 ? "❌ " : "➖ ") + r.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture) + "R",
+                SignalStatus.Pending or SignalStatus.Active => "⏳ هنوز باز",
+                _ => "⚪ فعال نشد",
+            };
+            sb.AppendLine($"#{s.Id} {SignalTexts.Market(s)} {side} — {result}");
+        }
+        var closed = week.Where(s => s.Status == SignalStatus.Closed && s.ResultR is not null).ToList();
+        if (closed.Count > 0)
+            sb.AppendLine($"\n<b>جمع هفته: {closed.Sum(s => s.ResultR!.Value).ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R</b> " +
+                          $"({closed.Count(s => s.ResultR > 0)} برد، {closed.Count(s => s.ResultR < 0)} باخت)");
+        var score = Score();
+        if (score.Trades > 0)
+            sb.AppendLine($"📊 از {settings.Date(score.SinceUtc)}: {score.Trades} معامله، {score.WinRate.ToString("0.#", CultureInfo.InvariantCulture)}٪ برد، مجموع {score.TotalR.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R");
+        sb.AppendLine("1R = فاصلهٔ ورود تا حد ضرر. همه سیگنال‌ها شمرده شده‌اند، برد و باخت.");
+        if (botLink.Length > 0) sb.AppendLine($"\n💎 سیگنال‌ها: {botLink}");
+        sb.Append("\n⚠️ مشورهٔ مالی نیست. نتیجهٔ گذشته تضمین آینده نیست.");
         return sb.ToString();
     }
 

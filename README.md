@@ -169,3 +169,9 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **English for subscribers**: `/lang` (or the 🌐 button) switches a user between Dari and English. New users whose Telegram app is not in Dari/Farsi/Pashto start in English. Signals, TP/SL updates, the shop, payments, history, invites and reminders are all in the user's language. The command menu is in English for English Telegram apps.
 - **Personal lot size**: `/lot 5000 1` = a $5000 account with 1% risk per trade. Every signal then shows that user's own lot size and money at risk (gold: 100 oz per lot, silver: 5000 oz). `/lot off` turns it off.
 - **News warning for open trades**: before high-impact USD news, everyone who holds an open (filled) signal gets a warning to check their stop loss.
+
+## Step 12 features (free channel, 3-month VIP, public status page)
+- **Channel teaser mode** (on by default when selling and `TelegramChannelId` is set): the public channel gets only "new BUY/SELL signal sent to members" with the score and a link to the bot. TP hits are posted, and when the trade is over the full levels and the result are posted, so the channel shows every result, wins and losses. Switch: `/sales teaser on|off` or the checkbox in the 💎 Sales tab.
+- **Weekly results post**: every Friday the channel gets the week's signals with the bot's result (no account money).
+- **VIP 3 months** package (`vip90`): 90 days for 3600⭐ / 120 USDT (20% cheaper than 3 × one month). Added once to existing setups; if you delete it, it stays deleted.
+- **Public status page** `/status` (no login, even with `WebPassword`): bot running or not, market open, live score, a results chart (total R after each signal), and every finished signal. Open signals are only counted, never shown.

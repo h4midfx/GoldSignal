@@ -38,7 +38,7 @@ builder.Services.AddSingleton(sp => new NewsService(
 builder.Services.AddSingleton<BotSettings>();
 builder.Services.AddSingleton(sp => new TelegramNotifier(
     Client(sp, "telegram"), sp.GetRequiredService<IOptions<AppOptions>>(), sp.GetRequiredService<BotSettings>(),
-    sp.GetRequiredService<ILogger<TelegramNotifier>>()));
+    sp.GetRequiredService<SubscriberStore>(), sp.GetRequiredService<ILogger<TelegramNotifier>>()));
 builder.Services.AddSingleton<SignalStore>();
 builder.Services.AddSingleton<MarketState>();
 builder.Services.AddSingleton<BacktestService>();
@@ -216,6 +216,33 @@ api.MapPost("/backtest", (BacktestService b) => b.Start() ? Results.Accepted() :
 api.MapGet("/score", (ReportService reports) => reports.Score());
 
 api.MapGet("/sessions", () => MarketClock.Snapshot(DateTime.UtcNow));
+
+app.MapGet("/status", () => Results.Redirect("/status.html"));
+
+// Public status page data (no login, see status.html): is the bot running, the live score, and finished signals.
+// Open signals are only counted, never shown, so paid levels stay with members.
+api.MapGet("/public/status", async (UptimeService uptime, ReportService reports, SignalStore store, TelegramNotifier tg, CancellationToken ct) =>
+{
+    var now = DateTime.UtcNow;
+    var last = uptime.LastBeatUtc();
+    var real = store.GetAll().Where(s => !s.IsDemo).ToList();
+    return new
+    {
+        nowUtc = now,
+        lastRunUtc = last,
+        running = last is { } l && now - l < TimeSpan.FromMinutes(20),
+        marketOpen = MarketClock.IsMarketOpen(now),
+        openSignals = real.Count(s => s.IsOpen),
+        score = reports.Score(),
+        bot = TelegramNotifier.BotLink(await tg.BotUsernameAsync(ct)),
+        curve = reports.PublicCurve().Select(p => new { timeUtc = p.TimeUtc, totalR = p.TotalR }),
+        finished = real.Where(s => !s.IsOpen).OrderByDescending(s => s.Id).Take(30).Select(s => new
+        {
+            s.Id, market = SignalTexts.Market(s), side = s.Side.ToString(), s.CreatedUtc, s.ClosedUtc, status = s.Status.ToString(),
+            s.ResultR, s.Entry, s.StopLoss, s.Tp1, s.Tp2, s.Tp3, s.PriceDigits,
+        }),
+    };
+});
 
 api.MapGet("/news", (NewsService news, IOptions<AppOptions> o) =>
 {
