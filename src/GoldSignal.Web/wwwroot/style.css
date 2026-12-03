@@ -163,6 +163,11 @@ main { padding: 18px 20px 40px; max-width: 1200px; margin: 0 auto; }
 .journal button { font: inherit; font-size: 12px; padding: 3px 10px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; }
 .journal button.on.take { background: #0f3330; border-color: var(--buy); color: var(--buy); }
 .journal button.close-btn { border-color: var(--warn, #d4af37); }
+.journal button.del-btn { margin-inline-start: auto; opacity: .6; }
+.journal button.del-btn:hover { opacity: 1; border-color: var(--sell); }
+.journal-admin { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.journal-admin button { font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line, #333); background: transparent; color: inherit; cursor: pointer; }
+.journal-admin button.danger:hover { border-color: var(--sell); }
 .my-close { margin-top: 6px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .my-close button { font: inherit; font-size: 11px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); cursor: pointer; }
 .journal button.on.skip { background: #3b1414; border-color: var(--sell); color: var(--sell); }

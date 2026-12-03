@@ -31,6 +31,7 @@ public sealed class SignalStore
                 json TEXT NOT NULL
             );
             CREATE INDEX IF NOT EXISTS ix_signals_open ON signals(is_open);
+            CREATE TABLE IF NOT EXISTS deleted_setups (setup_key TEXT PRIMARY KEY);
             """;
         cmd.ExecuteNonQuery();
     }
@@ -48,7 +49,8 @@ public sealed class SignalStore
         using var db = Open();
         using var cmd = db.CreateCommand();
         cmd.CommandText = """
-            INSERT OR IGNORE INTO signals (setup_key, created_utc, is_open, json) VALUES ($key, $created, $open, '{}');
+            INSERT OR IGNORE INTO signals (setup_key, created_utc, is_open, json)
+                SELECT $key, $created, $open, '{}' WHERE NOT EXISTS (SELECT 1 FROM deleted_setups WHERE setup_key = $key);
             SELECT changes(), last_insert_rowid();
             """;
         cmd.Parameters.AddWithValue("$key", s.SetupKey);
@@ -73,6 +75,33 @@ public sealed class SignalStore
         cmd.Parameters.AddWithValue("$json", JsonSerializer.Serialize(s, Json));
         cmd.Parameters.AddWithValue("$id", s.Id);
         cmd.ExecuteNonQuery();
+    }
+
+    /// <summary>
+    /// Deletes signals for good. Their setups are remembered, so the same setup is never sent again.
+    /// onlyFinished: open signals are kept. Returns how many were deleted.
+    /// </summary>
+    public int Delete(IEnumerable<long> ids, bool onlyFinished = false)
+    {
+        var list = ids.Distinct().ToList();
+        if (list.Count == 0) return 0;
+        using var db = Open();
+        using var tx = db.BeginTransaction();
+        var n = 0;
+        foreach (var id in list)
+        {
+            using var cmd = db.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = $"""
+                INSERT OR IGNORE INTO deleted_setups (setup_key) SELECT setup_key FROM signals WHERE id = $id{(onlyFinished ? " AND is_open = 0" : "")};
+                DELETE FROM signals WHERE id = $id{(onlyFinished ? " AND is_open = 0" : "")};
+                SELECT changes();
+                """;
+            cmd.Parameters.AddWithValue("$id", id);
+            n += Convert.ToInt32(cmd.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+        }
+        tx.Commit();
+        return n;
     }
 
     /// <summary>Writes a consistent copy of the database to <paramref name="path"/> (safe while the bot is running).</summary>

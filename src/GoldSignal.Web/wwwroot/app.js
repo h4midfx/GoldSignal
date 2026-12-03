@@ -29,6 +29,11 @@ const T = {
     took: "✅ گرفتم", skippedBtn: "❌ نگرفتم", journalQ: "ژورنال:", pnl: "سود/ضرر", lotsLbl: "حجم",
     loadingChart: "در حال بارگذاری…", chartError: "بارگذاری چارت ناموفق بود",
     totalMoney: "مجموع $", takenCount: "گرفته‌شده",
+    jReset: "پاک کردن ژورنال همه", jWipe: "🗑 حذف سیگنال‌های تمام‌شده", jDelete: "حذف این سیگنال",
+    jDeleteAsk: "سیگنال #{id} کامل حذف شود؟ (قبلش نسخهٔ پشتیبان ساخته می‌شود)",
+    jResetAsk: "«گرفتم/نگرفتم» و بستن دستی همهٔ سیگنال‌ها پاک شود؟ خود سیگنال‌ها می‌مانند.", jResetDone: "✅ ژورنال {n} سیگنال پاک شد.",
+    jWipeAsk: "همهٔ سیگنال‌های تمام‌شده حذف شوند؟ آمار و تاریخچه از صفر شروع می‌شود. سیگنال‌های باز می‌مانند. (قبلش پشتیبان ساخته می‌شود)",
+    jWipeDone: "🗑 {n} سیگنال حذف شد. پشتیبان: data/{b}", jNothing: "چیزی برای حذف نبود.",
     iClosed: "🔒 بستم", myClose: "بستن شما", myCloseAsk: "معاملهٔ #{id} را به چه قیمتی بستید؟ (قیمت چارت بروکر)", removeClose: "پاک کن", changeClose: "تغییر",
     liveScore: "📊 نتیجهٔ واقعی از {d}: {n} معامله، برد {w}٪، {r}R، میانگین {a}R — بک‌تست: برد {bw}٪، میانگین {ba}R.",
     liveFew: "هنوز معاملهٔ کافی نیست (حدود ۲۰ لازم است).",
@@ -119,6 +124,11 @@ const T = {
     took: "✅ Took it", skippedBtn: "❌ Skipped", journalQ: "Journal:", pnl: "P/L", lotsLbl: "Size",
     loadingChart: "Loading…", chartError: "Could not load the chart",
     totalMoney: "Total $", takenCount: "Taken",
+    jReset: "Clear the whole journal", jWipe: "🗑 Delete finished signals", jDelete: "Delete this signal",
+    jDeleteAsk: "Delete signal #{id} for good? (a backup is made first)",
+    jResetAsk: "Clear \"took it / skipped\" and your own closes for all signals? The signals stay.", jResetDone: "✅ Journal cleared for {n} signals.",
+    jWipeAsk: "Delete all finished signals? Stats and history start from zero. Open signals stay. (a backup is made first)",
+    jWipeDone: "🗑 {n} signals deleted. Backup: data/{b}", jNothing: "Nothing to delete.",
     iClosed: "🔒 I closed it", myClose: "Your close", myCloseAsk: "At which price did you close #{id}? (your broker's chart)", removeClose: "Remove", changeClose: "Change",
     liveScore: "📊 Real results since {d}: {n} trades, {w}% won, {r}R, average {a}R — backtest: {bw}% won, average {ba}R.",
     liveFew: "Not enough trades yet (about 20 needed).",
@@ -354,6 +364,7 @@ function renderSignals() {
         <button class="take ${s.taken === true ? "on" : ""}" data-journal="${s.id}" data-value="${s.taken === true ? "none" : "true"}">${t("took")}</button>
         <button class="skip ${s.taken === false ? "on" : ""}" data-journal="${s.id}" data-value="${s.taken === false ? "none" : "false"}">${t("skippedBtn")}</button>
         ${myR == null && s.taken !== false && !s.isDemo && ["Active", "Closed", "Pending"].includes(s.status) ? `<button class="close-btn" data-close="${s.id}">${t("iClosed")}</button>` : ""}
+        <button class="del-btn" data-delete="${s.id}" title="${t("jDelete")}">🗑</button>
       </div>
       <ul class="reasons">${reasons}</ul>
       ${closeNote}
@@ -608,6 +619,28 @@ document.addEventListener("click", async (e) => {
   } else return;
   loadSignals();
 });
+
+// ---------- Journal admin: delete a signal, clear all marks, delete finished signals (a backup is made first) ----------
+document.addEventListener("click", async (e) => {
+  const d = e.target.closest("[data-delete]");
+  if (!d || !confirm(fill(t("jDeleteAsk"), { id: d.dataset.delete }))) return;
+  const r = await fetch(`/api/signals/${d.dataset.delete}`, { method: "DELETE" });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { alert(j.error || "Error"); return; }
+  loadSignals();
+});
+$("j-reset").onclick = async () => {
+  if (!confirm(t("jResetAsk"))) return;
+  const j = await (await fetch("/api/journal/reset", { method: "POST" })).json();
+  alert(fill(t("jResetDone"), { n: j.changed }));
+  loadSignals();
+};
+$("j-wipe").onclick = async () => {
+  if (!confirm(t("jWipeAsk"))) return;
+  const j = await (await fetch("/api/journal/wipe", { method: "POST" })).json();
+  alert(j.deleted ? fill(t("jWipeDone"), { n: j.deleted, b: j.backup }) : t("jNothing"));
+  loadSignals();
+};
 
 // ---------- Risk ----------
 let riskData = null;

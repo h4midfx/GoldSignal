@@ -22,6 +22,7 @@ public sealed class TelegramBot(
     ReportService reports,
     BacktestService backtest,
     SubscriberBot subscribers,
+    JournalAdmin journalAdmin,
     ILogger<TelegramBot> log) : BackgroundService
 {
     private static readonly Dictionary<string, string> WhyDari = new()
@@ -65,6 +66,7 @@ public sealed class TelegramBot(
         "🗓 /week — گزارش هفته\n" +
         "🔒 /close — معامله را بستم (ثبت قیمت بستن)\n" +
         "📈 /analysis — نتیجه به تفکیک سشن، جهت و امتیاز\n" +
+        "📓 /journal — پاک کردن ژورنال یا حذف سیگنال‌ها\n" +
         "📤 /export — فایل اکسل (CSV) همهٔ سیگنال‌ها\n" +
         "👑 /admin — فروش سیگنال، کاربران، هدیه دادن\n" +
         "⚙️ /settings — تنظیمات (انتخاب وقت: آلمان، کابل، ...)\n\n" +
@@ -197,6 +199,7 @@ public sealed class TelegramBot(
                 new { command = "close", description = "🔒 معامله را بستم (ثبت قیمت)" },
                 new { command = "analysis", description = "📈 نتیجه به تفکیک سشن و امتیاز" },
                 new { command = "export", description = "📤 فایل CSV سیگنال‌ها" },
+                new { command = "journal", description = "📓 پاک کردن ژورنال / حذف سیگنال" },
                 new { command = "admin", description = "👑 فروش و کاربران" },
                 new { command = "settings", description = "⚙️ تنظیمات (وقت)" },
                 new { command = "help", description = "❓ راهنما و منو" },
@@ -371,10 +374,17 @@ public sealed class TelegramBot(
             (_, BtnClose) => CloseCommand("/close"),
             ("/analysis", _) or (_, BtnAnalysis) => (reports.AnalysisText(), Keyboard),
             ("/export", _) => ("📤 فایل CSV همهٔ سیگنال‌ها را می‌فرستم…", Keyboard),
+            ("/journal", _) => JournalCommand(t),
             ("/report", _) or (_, BtnReport) => (reports.DailyReport(DateTime.UtcNow), Keyboard),
             ("/backtest", _) or (_, BtnBacktest) => (BacktestCommand(t), Keyboard),
             _ => (Help, Keyboard),
         };
+    }
+
+    private (string, string) JournalCommand(string t)
+    {
+        var (text, markup) = journalAdmin.Command(t);
+        return (text, markup ?? Keyboard);
     }
 
     private string RiskCommand(string text)
@@ -506,6 +516,18 @@ public sealed class TelegramBot(
                 "به چه قیمتی بستید؟ فقط عدد را بفرستید، مثلاً <code>" + P(toClose.Entry) + "</code>\n" +
                 "(قیمت چارت بروکر خودتان)",
                 ct, JsonSerializer.Serialize(new { force_reply = true, input_field_placeholder = "مثلاً " + P(toClose.Entry) }));
+        }
+        else if (from == options.Value.TelegramChatId && data.StartsWith("jr:") && journalAdmin.Confirmed(data) is { } journalReply)
+        {
+            note = "✅";
+            if (cb.TryGetProperty("message", out var jm))
+                await PostAsync(http, baseUrl + "editMessageReplyMarkup", new
+                {
+                    chat_id = jm.GetProperty("chat").GetProperty("id").GetInt64(),
+                    message_id = jm.GetProperty("message_id").GetInt64(),
+                    reply_markup = new { inline_keyboard = Array.Empty<object[]>() },
+                }, ct);
+            await notifier.SendTextAsync(journalReply, ct, Keyboard);
         }
         else if (from == options.Value.TelegramChatId && data.StartsWith("unclose:") && long.TryParse(data[8..], out var undoId))
         {

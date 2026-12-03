@@ -190,3 +190,8 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 ## Step 15 features (MT5 copy-trading EA)
 - `mt5/GoldSignalCopier.mq5`: an MT5 Expert Advisor that reads `/api/ea/signals` and places the trades with your risk %, split 50/30/20 over TP1/TP2/TP3, moves the stop like the bot, and cancels or closes when the bot does. **Demo accounts only** unless you turn on `AllowLiveAccount`. Setup: `mt5/README.md`.
 - The feed needs `EaKey` in `appsettings.Local.json` (sent as the `X-EA-Key` header); without it the feed is off.
+
+## Step 16 features (journal admin)
+- Telegram `/journal` (admin only): `/journal clear 12` clears "took it / skipped" and your own close of #12; `/journal reset` clears them for all signals; `/journal del 12` deletes #12; `/journal wipe` deletes all finished signals (open ones stay). Reset, delete and wipe ask for confirmation with a button.
+- Web page: a 🗑 button on every signal card, and "Clear the whole journal" / "Delete finished signals" under the stats.
+- Every delete makes a backup first (`data/backups/before-delete-….db`), and a deleted setup is never sent again.

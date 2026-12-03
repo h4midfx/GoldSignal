@@ -47,6 +47,7 @@ builder.Services.AddSingleton<UptimeService>();
 builder.Services.AddSingleton<SubscriberStore>();
 builder.Services.AddSingleton<SubscriberBot>();
 builder.Services.AddSingleton<ShadowService>();
+builder.Services.AddSingleton<JournalAdmin>();
 builder.Services.AddSingleton<ChartService>();
 builder.Services.AddSingleton<SignalWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SignalWorker>());
@@ -202,6 +203,16 @@ api.MapDelete("/signals/{id:long}/close", (long id, ReportService reports, Signa
 {
     reports.UndoClose(id);
     return store.Get(id) is { } sig ? Results.Ok(sig) : Results.NotFound();
+});
+
+// Journal admin (a backup is made before every delete; deleted setups are never sent again).
+api.MapDelete("/signals/{id:long}", (long id, JournalAdmin journal) =>
+    journal.Delete(id) is { } backup ? Results.Ok(new { deleted = id, backup }) : Results.NotFound(new { error = $"Signal #{id} not found" }));
+api.MapPost("/journal/reset", (JournalAdmin journal) => new { changed = journal.ClearAll() });
+api.MapPost("/journal/wipe", (JournalAdmin journal) =>
+{
+    var (n, backup) = journal.DeleteFinished();
+    return new { deleted = n, backup };
 });
 
 api.MapGet("/risk", (BotSettings settings, ReportService reports) =>
