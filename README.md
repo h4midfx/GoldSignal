@@ -155,3 +155,12 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 > Before selling: the strategy has no proven edge yet (see Backtest results). Selling trading signals may need a
 > licence in some countries, and Telegram's rules say digital goods in bots should be paid with Stars. Check both first.
 
+
+## Step 10 features (growing sales and building trust)
+
+* **Invite friends:** `/invite` gives each user a personal link (`t.me/<bot>?start=ref_<id>`). When an invited friend
+  makes their first payment, the inviter gets free signals (default 3, `/sales referral 3`).
+* **Promo codes:** `/promo add GOLD5 5 100` = 5 free signals for the first 100 users (`7d` = 7 VIP days; an optional
+  fifth number = days the code is valid). Users type `/promo GOLD5`. Each user can use a code once. `/promo list`, `/promo del GOLD5`.
+* **VIP reminders:** users get a message 3 days before their VIP ends, and again when it has ended.
+* **Public history:** `/history` shows every real signal with its result, losses included, so buyers can judge the bot honestly.
