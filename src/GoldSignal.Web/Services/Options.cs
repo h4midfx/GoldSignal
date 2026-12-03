@@ -12,10 +12,18 @@ public sealed class AppOptions
     public string Symbol { get; set; } = "XAU/USD";
     public string TelegramBotToken { get; set; } = "";
     public string TelegramChatId { get; set; } = "";
+    /// <summary>
+    /// Optional public Telegram channel or group (for example "@mygoldsignals" or "-100123…") that also gets every
+    /// signal, chart and trade update, so other people can follow. The bot must be an admin there.
+    /// Only TelegramChatId can use commands and change settings. Empty = signals go to your chat only.
+    /// </summary>
+    public string TelegramChannelId { get; set; } = "";
     /// <summary>Time zone for times in Telegram messages, until changed in the bot's ⚙️ settings.</summary>
     public string TelegramTimeZone { get; set; } = "Europe/Berlin";
     public string DataFolder { get; set; } = "data";
     /// <summary>Password for the web page. Empty = no login (fine on your own PC; set one on a server).</summary>
     public string WebPassword { get; set; } = "";
     public SignalSettings Signals { get; set; } = new();
+    /// <summary>Date the current strategy settings went live; the live scoreboard counts from here.</summary>
+    public DateTime StrategySince { get; set; } = new(2026, 12, 2, 0, 0, 0, DateTimeKind.Utc);
 }

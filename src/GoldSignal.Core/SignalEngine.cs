@@ -25,9 +25,9 @@ public static class SignalEngine
     {
         var h1 = CandleMath.Aggregate(m15, Timeframe.H1);
         var h4 = CandleMath.Aggregate(m15, Timeframe.H4);
-        var m15Trend = Smc.Structure(m15, s.SwingStrength).Trend;
-        var h1Trend = Smc.Structure(h1, s.SwingStrength).Trend;
-        var h4Trend = Smc.Structure(h4, s.SwingStrength).Trend;
+        var m15Trend = Smc.Structure(m15, s.SwingStrength, s.ProtectedStructure).Trend;
+        var h1Trend = Smc.Structure(h1, s.SwingStrength, s.ProtectedStructure).Trend;
+        var h4Trend = Smc.Structure(h4, s.SwingStrength, s.ProtectedStructure).Trend;
 
         EngineResult Blocked(string why) => new(null, null, null, why, m15Trend, h1Trend, h4Trend);
 
@@ -86,8 +86,8 @@ public static class SignalEngine
         var score = 0;
 
         // 1. Higher timeframe direction.
-        var h1Trend = Smc.Structure(h1, s.SwingStrength).Trend;
-        var h4Trend = Smc.Structure(h4, s.SwingStrength).Trend;
+        var h1Trend = Smc.Structure(h1, s.SwingStrength, s.ProtectedStructure).Trend;
+        var h4Trend = Smc.Structure(h4, s.SwingStrength, s.ProtectedStructure).Trend;
         if (h1Trend != Direction.Bullish) return (null, "H1_NOT_ALIGNED");
         if (h4Trend == Direction.Bearish) return (null, "H4_AGAINST");
         if (s.RequireH4 && h4Trend != Direction.Bullish) return (null, "H4_NOT_ALIGNED");
@@ -95,7 +95,7 @@ public static class SignalEngine
         if (h4Trend == Direction.Bullish) { score += 15; reasons.Add("HTF_H4"); }
 
         // 2. Fresh structure break on M15.
-        var m = Smc.Structure(m15, s.SwingStrength);
+        var m = Smc.Structure(m15, s.SwingStrength, s.ProtectedStructure);
         var last = m15.Count - 1;
         if (m.Trend != Direction.Bullish) return (null, "M15_NOT_ALIGNED");
         var brk = m.Breaks[^1];

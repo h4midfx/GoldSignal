@@ -6,7 +6,10 @@ using Microsoft.Extensions.Options;
 
 namespace GoldSignal.Web.Services;
 
-/// <summary>Sends signals and trade updates to a Telegram chat, written in Dari.</summary>
+/// <summary>
+/// Sends signals and trade updates to your Telegram chat, written in Dari. When TelegramChannelId is set, a copy of
+/// every signal, chart and trade update also goes to that public channel so other people can follow.
+/// </summary>
 public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> options, BotSettings settings, ILogger<TelegramNotifier> log)
 {
     public static readonly IReadOnlyDictionary<string, string> ReasonsDari = new Dictionary<string, string>
@@ -28,7 +31,20 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(options.Value.TelegramBotToken) && !string.IsNullOrWhiteSpace(options.Value.TelegramChatId);
 
-    public Task SendNewSignalAsync(Signal s, CancellationToken ct)
+    /// <summary>True when a public channel is set that also gets signals and trade updates.</summary>
+    public bool HasChannel => IsConfigured && !string.IsNullOrWhiteSpace(options.Value.TelegramChannelId);
+
+    public async Task SendNewSignalAsync(Signal s, CancellationToken ct)
+    {
+        await SendAsync(NewSignalText(s, forChannel: false), ct, JournalButtons(s.Id));
+        if (HasChannel) await SendAsync(NewSignalText(s, forChannel: true), ct, chatId: options.Value.TelegramChannelId);
+    }
+
+    /// <summary>
+    /// The new-signal message. The channel copy leaves out the lot size (it is worked out from your own account and
+    /// risk) and the journal buttons (only you keep a journal).
+    /// </summary>
+    private string NewSignalText(Signal s, bool forChannel)
     {
         var buy = s.Side == Side.Buy;
         var sb = new StringBuilder();
@@ -40,16 +56,17 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         sb.AppendLine($"حد سود ۱: <code>{P(s.Tp1)}</code> (بستن ۵۰٪)");
         sb.AppendLine($"حد سود ۲: <code>{P(s.Tp2)}</code> (بستن ۳۰٪)");
         sb.AppendLine($"حد سود ۳: <code>{P(s.Tp3)}</code> (بستن ۲۰٪)");
-        if (s.Lots is { } lots && s.RiskMoney is { } money)
+        if (!forChannel && s.Lots is { } lots && s.RiskMoney is { } money)
             sb.AppendLine($"📦 حجم پیشنهادی: <b>{lots.ToString("0.00", CultureInfo.InvariantCulture)} لات</b> (ریسک {money.ToString("0.00", CultureInfo.InvariantCulture)}$)");
         sb.AppendLine($"امتیاز: {s.Score}/100");
         sb.AppendLine();
         sb.AppendLine("دلایل:");
         foreach (var r in s.Reasons) sb.AppendLine("• " + (ReasonsDari.TryGetValue(r, out var t) ? t : r));
         if (s.ExpiresUtc is { } exp) sb.AppendLine($"\n⏳ اعتبار سفارش لیمیت تا {settings.Time(exp)} ({settings.Label})");
-        sb.AppendLine("\nاین معامله را گرفتید؟ دکمهٔ پایین را بزنید تا در ژورنال ثبت شود.");
+        if (!forChannel) sb.AppendLine("\nاین معامله را گرفتید؟ دکمهٔ پایین را بزنید تا در ژورنال ثبت شود.");
+        else sb.AppendLine("\n📦 حجم لات را خودتان بر اساس حساب و ریسک خود حساب کنید.");
         sb.AppendLine("⚠️ این مشورهٔ مالی نیست. همیشه ریسک را مدیریت کنید.");
-        return SendAsync(sb.ToString(), ct, JournalButtons(s.Id));
+        return sb.ToString();
     }
 
     /// <summary>"I took it" / "I skipped it" buttons under a signal.</summary>
@@ -79,12 +96,14 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         "از این به بعد سیگنال‌های XAUUSD (تایم ۱۵ دقیقه، SMC) و آپدیت‌های معامله (حد سود، حد ضرر) اینجا فرستاده می‌شود.\n\n" +
         "⚠️ این مشورهٔ مالی نیست. اول روی حساب دمو امتحان کنید.", ct);
 
-    public Task SendUpdateAsync(Signal s, string text, CancellationToken ct)
+    public async Task SendUpdateAsync(Signal s, string text, CancellationToken ct)
     {
         var side = s.Side == Side.Buy ? "خرید" : "فروش";
         var demo = s.IsDemo ? "🧪 دمو — " : "";
         var result = s.ResultR is { } r ? $"\nنتیجه: {r.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R" : "";
-        return SendAsync($"{demo}سیگنال #{s.Id} ({side} از {P(s.Entry)})\n{text}{result}", ct);
+        var message = $"{demo}سیگنال #{s.Id} ({side} از {P(s.Entry)})\n{text}{result}";
+        await SendAsync(message, ct);
+        if (HasChannel) await SendAsync(message, ct, chatId: options.Value.TelegramChannelId);
     }
 
     /// <summary>The Dari message for a change in a signal's state, or null when there is nothing to say.</summary>
@@ -118,7 +137,45 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
 
     public Task SendTextAsync(string html, CancellationToken ct, string? replyMarkupJson = null) => SendAsync(html, ct, replyMarkupJson);
 
-    private async Task SendAsync(string html, CancellationToken ct, string? replyMarkupJson = null)
+    /// <summary>Sends a PNG picture (the signal chart) with a short caption.</summary>
+    public async Task SendPhotoAsync(byte[] png, string caption, CancellationToken ct)
+    {
+        if (!IsConfigured || png.Length == 0) return;
+        await SendPhotoToAsync(options.Value.TelegramChatId, png, caption, ct);
+        if (HasChannel) await SendPhotoToAsync(options.Value.TelegramChannelId, png, caption, ct);
+    }
+
+    /// <summary>Sends a picture to your own chat only (reports with account results), never to the channel.</summary>
+    public async Task SendPrivatePhotoAsync(byte[] png, string caption, CancellationToken ct)
+    {
+        if (!IsConfigured || png.Length == 0) return;
+        await SendPhotoToAsync(options.Value.TelegramChatId, png, caption, ct);
+    }
+
+    private async Task SendPhotoToAsync(string chatId, byte[] png, string caption, CancellationToken ct)
+    {
+        var o = options.Value;
+        try
+        {
+            using var form = new MultipartFormDataContent
+            {
+                { new StringContent(chatId), "chat_id" },
+                { new StringContent(caption), "caption" },
+            };
+            var file = new ByteArrayContent(png);
+            file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
+            form.Add(file, "photo", "signal.png");
+            using var response = await http.PostAsync($"https://api.telegram.org/bot{o.TelegramBotToken}/sendPhoto", form, ct);
+            if (!response.IsSuccessStatusCode)
+                log.LogWarning("Telegram sendPhoto returned {Status}: {Body}", response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogWarning(ex, "Could not send the chart picture to {Chat}", chatId);
+        }
+    }
+
+    private async Task SendAsync(string html, CancellationToken ct, string? replyMarkupJson = null, string? chatId = null)
     {
         if (!IsConfigured) return;
         var o = options.Value;
@@ -126,7 +183,7 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         {
             var form = new Dictionary<string, string>
             {
-                ["chat_id"] = o.TelegramChatId,
+                ["chat_id"] = chatId ?? o.TelegramChatId,
                 ["text"] = html,
                 ["parse_mode"] = "HTML",
             };

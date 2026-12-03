@@ -8,10 +8,10 @@ public sealed record SmcOverview(
     AsianRange? Asia)
 {
     /// <summary>The recent SMC elements on the chart, for drawing. Only still-open zones are kept.</summary>
-    public static SmcOverview Build(IReadOnlyList<Candle> m15, DateTime nowUtc, int strength = 2)
+    public static SmcOverview Build(IReadOnlyList<Candle> m15, DateTime nowUtc, int strength = 2, bool protectedMode = false)
     {
         if (m15.Count < 20) return new([], [], [], [], null);
-        var structure = Smc.Structure(m15, strength);
+        var structure = Smc.Structure(m15, strength, protectedMode);
         var atr = CandleMath.Atr(m15);
         var from = m15.Count - 150;
 

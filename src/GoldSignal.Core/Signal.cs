@@ -50,7 +50,7 @@ public sealed class Signal
 public sealed class SignalSettings
 {
     /// <summary>Signals scoring below this (0–100) are not sent.</summary>
-    public int MinScore { get; set; } = 80;
+    public int MinScore { get; set; } = 70;
     /// <summary>The M15 structure break must be at most this many candles old.</summary>
     public int MaxBreakAgeCandles { get; set; } = 12;
     /// <summary>A limit order not filled after this many M15 candles is cancelled.</summary>
@@ -60,7 +60,7 @@ public sealed class SignalSettings
     public double SlBufferAtr { get; set; } = 0.15;
     /// <summary>A limit is skipped when price is already more than this many R away from the entry.</summary>
     public double MaxDistanceR { get; set; } = 3.0;
-    public int SwingStrength { get; set; } = 2;
+    public int SwingStrength { get; set; } = 3;
     /// <summary>Only take setups where liquidity was swept before the move.</summary>
     public bool RequireSweep { get; set; }
     /// <summary>Only send signals during the London and New York killzones.</summary>
@@ -73,6 +73,11 @@ public sealed class SignalSettings
     public string EntryMode { get; set; } = "Edge";
     /// <summary>Backtest only: spread + commission in dollars per ounce, paid once per filled trade.</summary>
     public double CostPerTrade { get; set; } = 0.35;
+    /// <summary>
+    /// true: classic SMC structure (CHoCH only when the protected low/high breaks).
+    /// false: every confirmed swing counts (noisier).
+    /// </summary>
+    public bool ProtectedStructure { get; set; } = true;
     public int NewsBlackoutBeforeMinutes { get; set; } = 30;
     public int NewsBlackoutAfterMinutes { get; set; } = 30;
 }

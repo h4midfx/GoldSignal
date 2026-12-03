@@ -33,6 +33,10 @@ public sealed class SignalWorker(
     private readonly SemaphoreSlim _runGate = new(1, 1);
     // Warnings already sent today (key = day + kind), so each goes out once a day.
     private readonly HashSet<string> _sentToday = [];
+    private readonly HashSet<string> _newsReminded = [];
+    // Price-feed health: runs in a row with no fresh prices while the market is open, and whether you were told.
+    private int _badRuns;
+    private bool _healthAlerted;
 
     protected override async Task ExecuteAsync(CancellationToken ct)
     {
@@ -56,6 +60,7 @@ public sealed class SignalWorker(
             var now = DateTime.UtcNow;
             var events = await news.GetEventsAsync(ct);
             var candles = await provider.GetM15Async(1500, ct);
+            await CheckHealthAsync(now, IsStale(candles, now) ? "STALE" : null, ct);
             var blackout = NewsFilter.ActiveBlackout(events, now, settings.NewsBlackoutBeforeMinutes, settings.NewsBlackoutAfterMinutes);
 
             foreach (var sig in store.GetOpen())
@@ -68,6 +73,20 @@ public sealed class SignalWorker(
                 if (TelegramNotifier.DescribeChange(oldStatus, oldTp, sig) is { } text)
                     await telegram.SendUpdateAsync(sig, text, ct);
             }
+
+            // Reminder before high-impact USD news (the check runs every 15 minutes, so the window is 16).
+            foreach (var e in events.Where(e => NewsFilter.IsHighImpactUsd(e) && e.TimeUtc > now && e.TimeUtc <= now.AddMinutes(16)))
+            {
+                if (!_newsReminded.Add($"{e.TimeUtc:O}|{e.Title}")) continue;
+                var open = store.GetOpen().Count > 0;
+                await telegram.SendTextAsync(
+                    $"⏰ <b>خبر مهم دالر تا {(int)Math.Ceiling((e.TimeUtc - now).TotalMinutes)} دقیقه دیگر</b>\n" +
+                    $"📰 {System.Net.WebUtility.HtmlEncode(e.Title)} — {botSettings.Time(e.TimeUtc)} ({botSettings.Label})\n" +
+                    (e.Forecast is not null ? $"پیش‌بینی: {System.Net.WebUtility.HtmlEncode(e.Forecast)} | قبلی: {System.Net.WebUtility.HtmlEncode(e.Previous ?? "—")}\n" : "") +
+                    $"از {botSettings.Time(e.TimeUtc.AddMinutes(-settings.NewsBlackoutBeforeMinutes))} تا {botSettings.Time(e.TimeUtc.AddMinutes(settings.NewsBlackoutAfterMinutes))} سیگنال جدید داده نمی‌شود." +
+                    (open ? "\n⚠️ یک معاملهٔ باز دارید — قیمت ممکن است تند حرکت کند. حد ضرر را چک کنید." : ""), ct);
+            }
+            _newsReminded.RemoveWhere(k => DateTime.Parse(k.Split('|')[0], null, System.Globalization.DateTimeStyles.RoundtripKind) < now.AddHours(-2));
 
             var risk = reports.Risk(now);
             var day = botSettings.Date(now);
@@ -95,17 +114,30 @@ public sealed class SignalWorker(
                     {
                         log.LogInformation("New {Side} {Type} signal #{Id} at {Entry} (score {Score})",
                             signal.Side, signal.OrderType, signal.Entry, signal.Score, signal.Id);
+                        try
+                        {
+                            var overview = SmcOverview.Build(candles, now, settings.SwingStrength, settings.ProtectedStructure);
+                            var png = ChartImage.Render(candles, signal, overview);
+                            await telegram.SendPhotoAsync(png, $"XAUUSD {(signal.Side == Side.Buy ? "BUY" : "SELL")} #{signal.Id}", ct);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            log.LogWarning(ex, "Could not draw the signal chart");
+                        }
                         await telegram.SendNewSignalAsync(signal, ct);
                     }
                 }
             }
 
             if (botSettings.TryClaimDailyReport(now))
+            {
                 await telegram.SendTextAsync(reports.DailyReport(now), ct);
+                if (botSettings.ToLocal(now).DayOfWeek == DayOfWeek.Friday) await SendWeeklyReportAsync(now, ct);
+            }
             _sentToday.RemoveWhere(k => !k.StartsWith(day));
 
             state.Candles = candles;
-            state.Overview = SmcOverview.Build(candles, now, settings.SwingStrength);
+            state.Overview = SmcOverview.Build(candles, now, settings.SwingStrength, settings.ProtectedStructure);
             state.Result = result;
             state.Blackout = blackout;
             state.LastRunUtc = now;
@@ -116,10 +148,63 @@ public sealed class SignalWorker(
         {
             log.LogError(ex, "Analysis run failed");
             state.LastError = ex.Message;
+            try { await CheckHealthAsync(DateTime.UtcNow, ex.Message, ct); }
+            catch (Exception inner) when (inner is not OperationCanceledException) { log.LogWarning(inner, "Health alert failed"); }
         }
         finally
         {
             _runGate.Release();
         }
+    }
+
+    /// <summary>Weekly text report plus the live equity picture, to your own chat only.</summary>
+    public async Task SendWeeklyReportAsync(DateTime nowUtc, CancellationToken ct)
+    {
+        await telegram.SendTextAsync(reports.WeeklyReport(nowUtc), ct);
+        try
+        {
+            var score = reports.Score();
+            var png = ChartImage.RenderEquity(reports.EquityCurve(), score.BacktestAverageR, score.SinceUtc);
+            await telegram.SendPrivatePhotoAsync(png, "XAUUSD live equity (R)", ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogWarning(ex, "Could not draw the equity picture");
+        }
+    }
+
+    /// <summary>
+    /// True when the newest candle is more than an hour old although the market has been open for the last
+    /// hour (the provider stopped sending prices, the API key ran out, …).
+    /// </summary>
+    public static bool IsStale(IReadOnlyList<Candle> candles, DateTime nowUtc) =>
+        MarketClock.IsMarketOpen(nowUtc) && MarketClock.IsMarketOpen(nowUtc.AddHours(-1)) &&
+        (candles.Count == 0 || nowUtc - candles[^1].TimeUtc > TimeSpan.FromMinutes(60));
+
+    /// <summary>
+    /// Tells you on Telegram when prices fail 3 runs in a row (45 minutes) while the market is open, and again
+    /// when they come back, so a silent bot is never mistaken for "no setups". problem = null means the run was fine.
+    /// </summary>
+    private async Task CheckHealthAsync(DateTime nowUtc, string? problem, CancellationToken ct)
+    {
+        if (problem is null || !MarketClock.IsMarketOpen(nowUtc))
+        {
+            if (problem is null && _healthAlerted)
+            {
+                _healthAlerted = false;
+                await telegram.SendTextAsync("✅ <b>قیمت‌ها دوباره می‌رسند.</b> ربات دوباره کار می‌کند.", ct);
+            }
+            _badRuns = 0;
+            return;
+        }
+        _badRuns++;
+        log.LogWarning("No fresh prices ({Problem}), run {Count} in a row", problem, _badRuns);
+        if (_badRuns < 3 || _healthAlerted) return;
+        _healthAlerted = true;
+        var reason = problem == "STALE" ? "قیمت تازه از سرویس قیمت نیامده" : System.Net.WebUtility.HtmlEncode(problem.Length > 200 ? problem[..200] : problem);
+        await telegram.SendTextAsync(
+            "🚨 <b>ربات قیمت تازه نمی‌گیرد</b>\n" +
+            $"از حدود ۴۵ دقیقه پیش: {reason}\n" +
+            "تا وقتی این درست نشود، سیگنال جدید و دنبال کردن TP/SL کار نمی‌کند. کلید Twelve Data و اینترنت سرور را چک کنید.", ct);
     }
 }

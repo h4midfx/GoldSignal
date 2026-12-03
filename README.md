@@ -22,7 +22,7 @@ On every closed 15-minute candle, for buys (sells use the same rules on the char
 | Discount | Entry is in the lower half of the move (premium for sells) | 10 |
 | Killzone | London (02–05 NY) or New York (07–10 NY) killzone | 5 |
 
-* A signal needs at least **80/100** points (`MinScore`), and only comes in the London and New York killzones (`KillzoneOnly`).
+* A signal needs at least **70/100** points (`MinScore`), and only comes in the London and New York killzones (`KillzoneOnly`).
 * Limit entries sit at the near edge of the FVG (`EntryMode: Edge`); TP1 is at 1R (`Tp1R`).
 * **Market** order if the price is already inside the zone, otherwise **limit**. A limit order is cancelled after 2 hours,
   or if the price reaches TP1 before the entry is filled.
@@ -55,11 +55,25 @@ with made-up prices. These are only for trying the app; never trade them.
 
 The Twelve Data price can differ a little from your prop firm's price. Always check the levels on your own chart.
 
+### Sharing signals with other people
+
+The bot only answers commands from your own `TelegramChatId`, because commands can change your settings and journal.
+To let other people follow the signals:
+
+1. Create a Telegram channel (or group) and add your bot as an **admin** that can post messages.
+2. Put its ID in `appsettings.Local.json`: `"TelegramChannelId": "@your_channel_name"` for a public channel,
+   or the number starting with `-100` for a private one.
+3. Restart the app.
+
+Every new signal, chart and trade update (TP hit, SL, cancelled…) is then posted to the channel too. The channel copy
+leaves out your lot size and the journal buttons, so your account size and journal stay private. Commands, settings,
+reports and the journal still work only in your own chat.
+
 ## Settings (`appsettings.json` → `GoldSignal:Signals`)
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `MinScore` | 80 | Minimum score to send a signal |
+| `MinScore` | 70 | Minimum score to send a signal |
 | `KillzoneOnly` | true | Only London / New York killzones |
 | `EntryMode` | Edge | Limit entry at the FVG edge ("Mid" = middle) |
 | `Tp1R` | 1.0 | First take profit in R |
@@ -96,3 +110,14 @@ account before using it on a prop account.
 * **Strategy options** for tuning: `RequireSweep`, `KillzoneOnly`, `Tp1R` (in `GoldSignal:Signals`).
   `tests/GoldSignal.Tests/TuningRun.cs` compares settings on the first 60% of the history and checks them on the last 40%
   (run with the environment variable `GS_HISTORY` pointing at `data/history-m15.json`).
+
+## Step 4 and 5 features
+
+* **BOS / CHoCH lines** on the chart: a dashed line from the broken high or low to the candle that broke it.
+* **Chart picture** with every Telegram signal (entry, SL, TPs, zone, BOS/CHoCH).
+* **News reminder** 15 minutes before high-impact USD news.
+* **Live scoreboard** (`/score`, Signals page): real results since `StrategySince`, next to the backtest.
+* **Weekly report** every Friday with the daily report, plus a picture of the live results (equity curve in R)
+  against the backtest average. `/week` shows the text any time. Sent to your own chat only, never the channel.
+* **Price-feed alert**: if no fresh prices arrive for 45 minutes while the market is open (API key used up,
+  internet down…), the bot tells you on Telegram, and again when prices are back.

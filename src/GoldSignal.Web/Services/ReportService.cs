@@ -6,7 +6,7 @@ using GoldSignal.Core;
 namespace GoldSignal.Web.Services;
 
 /// <summary>Builds the Dari texts for the risk status, the daily report and the backtest summary.</summary>
-public sealed class ReportService(SignalStore store, BotSettings settings, NewsService news, BacktestService backtest)
+public sealed class ReportService(SignalStore store, BotSettings settings, NewsService news, BacktestService backtest, Microsoft.Extensions.Options.IOptions<AppOptions> options)
 {
     public static readonly IReadOnlyDictionary<string, string> BlockDari = new Dictionary<string, string>
     {
@@ -14,6 +14,78 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
         ["DAILY_LIMIT"] = "یک معاملهٔ دیگر از حد ضرر روزانه بیشتر می‌شود",
         ["MAX_DRAWDOWN"] = "یک معاملهٔ دیگر از حد ضرر کل حساب بیشتر می‌شود",
     };
+
+    public sealed record LiveScore(DateTime SinceUtc, int Trades, int Wins, int Losses, double WinRate, double TotalR, double AverageR,
+        double? BacktestWinRate, double? BacktestAverageR);
+
+    /// <summary>Real results of the signals since the current settings went live, next to the backtest.</summary>
+    public LiveScore Score()
+    {
+        var since = options.Value.StrategySince.ToUniversalTime();
+        var closed = store.GetAll().Where(s => !s.IsDemo && s.CreatedUtc >= since && s.Status == SignalStatus.Closed && s.ResultR is not null).ToList();
+        var wins = closed.Count(s => s.ResultR > 0);
+        var total = closed.Sum(s => s.ResultR!.Value);
+        var b = backtest.Result;
+        return new LiveScore(since, closed.Count, wins, closed.Count(s => s.ResultR < 0),
+            closed.Count > 0 ? Math.Round(100.0 * wins / closed.Count, 1) : 0, Math.Round(total, 2),
+            closed.Count > 0 ? Math.Round(total / closed.Count, 2) : 0, b?.WinRate, b?.AverageR);
+    }
+
+    public string ScoreText()
+    {
+        var s = Score();
+        var sb = new StringBuilder($"📊 <b>نتیجهٔ واقعی از {settings.Date(s.SinceUtc)}</b> (تنظیمات فعلی)\n");
+        sb.AppendLine($"معامله: {s.Trades} | ✅ برد: {s.Wins} | ❌ باخت: {s.Losses}");
+        sb.AppendLine($"🎯 درصد برد: {N(s.WinRate)}٪" + (s.BacktestWinRate is { } bw ? $" (بک‌تست: {N(bw)}٪)" : ""));
+        sb.AppendLine($"💵 مجموع: {s.TotalR.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R | میانگین: {s.AverageR.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R" +
+            (s.BacktestAverageR is { } ba ? $" (بک‌تست: {ba.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R)" : ""));
+        sb.Append(s.Trades < 20
+            ? "⏳ هنوز معاملهٔ کافی نیست؛ بعد از حدود ۲۰ معامله می‌شود قضاوت کرد."
+            : s.AverageR > 0 ? "✅ تا حالا مثبت است." : "⚠️ تا حالا منفی است — با حساب اصلی معامله نکنید.");
+        return sb.ToString();
+    }
+
+    /// <summary>Running total in R of the counted, closed signals since the current settings went live, oldest first.</summary>
+    public IReadOnlyList<(DateTime TimeUtc, double TotalR)> EquityCurve()
+    {
+        var since = options.Value.StrategySince.ToUniversalTime();
+        var total = 0.0;
+        return store.GetAll()
+            .Where(s => RiskRules.Counts(s) && s.CreatedUtc >= since && s.Status == SignalStatus.Closed && s.ResultR is not null && s.ClosedUtc is not null)
+            .OrderBy(s => s.ClosedUtc)
+            .Select(s => (s.ClosedUtc!.Value, total += s.ResultR!.Value))
+            .ToList();
+    }
+
+    /// <summary>Results of the last 7 days (Monday to Friday of this week when sent on Friday), plus the live scoreboard.</summary>
+    public string WeeklyReport(DateTime nowUtc)
+    {
+        var from = settings.DayStartUtc(nowUtc).AddDays(-6);
+        var week = store.GetAll().Where(s => !s.IsDemo && s.CreatedUtc >= from).ToList();
+        var closed = week.Where(s => s.Status == SignalStatus.Closed && s.ResultR is not null).ToList();
+        var counted = closed.Where(RiskRules.Counts).ToList();
+        var rSum = counted.Sum(s => s.ResultR!.Value);
+        var money = counted.Sum(RiskRules.PnlMoney);
+
+        var sb = new StringBuilder($"🗓 <b>گزارش هفته</b> — {settings.Date(from)} تا {settings.Date(nowUtc)}\n\n");
+        if (week.Count == 0) sb.AppendLine("این هفته سیگنالی نبود.");
+        else
+        {
+            sb.AppendLine($"📈 سیگنال: {week.Count} (گرفتم: {week.Count(s => s.Taken == true)}، نگرفتم: {week.Count(s => s.Taken == false)})");
+            sb.AppendLine($"✅ برد: {closed.Count(s => s.ResultR > 0)} | ❌ باخت: {closed.Count(s => s.ResultR < 0)} | ➖ سربه‌سر: {closed.Count(s => s.ResultR == 0)} | ⏳ باز: {week.Count(s => s.IsOpen)}");
+            sb.AppendLine($"💵 نتیجهٔ هفته: <b>{rSum.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R</b> ({Signed(money)})");
+            if (counted.Count > 0)
+            {
+                var best = counted.MaxBy(s => s.ResultR)!;
+                var worst = counted.MinBy(s => s.ResultR)!;
+                sb.AppendLine($"🏆 بهترین: #{best.Id} {best.ResultR!.Value.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R | 📉 بدترین: #{worst.Id} {worst.ResultR!.Value.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R");
+            }
+        }
+        var r = Risk(nowUtc);
+        sb.AppendLine($"💰 حساب: <b>{M(r.Equity)}</b> (کل: {Signed(r.TotalPnl)})\n");
+        sb.Append(ScoreText());
+        return sb.ToString();
+    }
 
     public RiskStatus Risk(DateTime? nowUtc = null) =>
         RiskRules.Evaluate(store.GetAll(), settings.Risk, settings.DayStartUtc(nowUtc ?? DateTime.UtcNow));
@@ -102,7 +174,8 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
             sb.AppendLine("📰 <b>خبرهای مهم فردا:</b>");
             foreach (var e in tomorrowNews) sb.AppendLine($"🔴 {settings.Time(e.TimeUtc)} — {WebUtility.HtmlEncode(e.Title)}");
         }
-        sb.Append($"\n({settings.Label})");
+        sb.Append($"\n({settings.Label})\n\n");
+        sb.Append(ScoreText());
         return sb.ToString();
     }
 

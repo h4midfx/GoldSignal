@@ -6,7 +6,7 @@ public enum BreakKind { BOS, CHoCH }
 public sealed record SwingPoint(int Index, DateTime TimeUtc, double Price, bool IsHigh);
 
 /// <summary>A candle closed beyond a confirmed swing point. BOS continues the trend, CHoCH flips it.</summary>
-public sealed record StructureBreak(int Index, DateTime TimeUtc, Direction Direction, BreakKind Kind, double Level, int SwingIndex);
+public sealed record StructureBreak(int Index, DateTime TimeUtc, Direction Direction, BreakKind Kind, double Level, int SwingIndex, DateTime SwingTimeUtc);
 
 public sealed record StructureResult(IReadOnlyList<SwingPoint> Swings, IReadOnlyList<StructureBreak> Breaks, Direction? Trend);
 
@@ -45,7 +45,79 @@ public static class Smc
     /// Walks the candles in order. A swing is only known once <paramref name="strength"/> candles
     /// after it have closed, so no future data is used.
     /// </summary>
-    public static StructureResult Structure(IReadOnlyList<Candle> c, int strength = 2)
+    public static StructureResult Structure(IReadOnlyList<Candle> c, int strength = 2, bool protectedMode = false) =>
+        protectedMode ? ProtectedStructure(c, strength) : SimpleStructure(c, strength);
+
+    /// <summary>
+    /// Classic SMC structure. In an uptrend, a close above the last swing high is a BOS, and the low the
+    /// move started from becomes the "protected low". Only a close below that protected low is a CHoCH;
+    /// smaller swing lows inside the trend are ignored (the same the other way round in a downtrend).
+    /// </summary>
+    public static StructureResult ProtectedStructure(IReadOnlyList<Candle> c, int strength = 2)
+    {
+        var swings = FindSwings(c, strength);
+        var breaks = new List<StructureBreak>();
+        Direction? trend = null;
+        SwingPoint? lastHigh = null, lastLow = null;
+        bool highBroken = false, lowBroken = false;
+        var protIdx = -1; // index of the protected low (uptrend) or protected high (downtrend)
+        var si = 0;
+
+        int Extreme(int from, int to, bool lowest)
+        {
+            var best = from;
+            for (var k = from; k <= to; k++)
+                if (lowest ? c[k].Low < c[best].Low : c[k].High > c[best].High) best = k;
+            return best;
+        }
+
+        void Add(int i, Direction d, BreakKind kind, double level, int swingIdx) =>
+            breaks.Add(new StructureBreak(i, c[i].TimeUtc, d, kind, level, swingIdx, c[swingIdx].TimeUtc));
+
+        for (var i = 0; i < c.Count; i++)
+        {
+            while (si < swings.Count && swings[si].Index + strength <= i)
+            {
+                var s = swings[si++];
+                if (s.IsHigh) { lastHigh = s; highBroken = false; }
+                else { lastLow = s; lowBroken = false; }
+            }
+
+            var close = c[i].Close;
+            if (trend == Direction.Bullish && protIdx >= 0 && close < c[protIdx].Low)
+            {
+                Add(i, Direction.Bearish, BreakKind.CHoCH, c[protIdx].Low, protIdx);
+                protIdx = Extreme(protIdx, i, lowest: false); // the top of the move becomes the protected high
+                trend = Direction.Bearish;
+                lowBroken = true;
+            }
+            else if (trend == Direction.Bearish && protIdx >= 0 && close > c[protIdx].High)
+            {
+                Add(i, Direction.Bullish, BreakKind.CHoCH, c[protIdx].High, protIdx);
+                protIdx = Extreme(protIdx, i, lowest: true);
+                trend = Direction.Bullish;
+                highBroken = true;
+            }
+            else if (trend != Direction.Bearish && lastHigh is not null && !highBroken && close > lastHigh.Price)
+            {
+                Add(i, Direction.Bullish, BreakKind.BOS, lastHigh.Price, lastHigh.Index);
+                protIdx = Extreme(lastHigh.Index, i, lowest: true);
+                trend = Direction.Bullish;
+                highBroken = true;
+            }
+            else if (trend != Direction.Bullish && lastLow is not null && !lowBroken && close < lastLow.Price)
+            {
+                Add(i, Direction.Bearish, BreakKind.BOS, lastLow.Price, lastLow.Index);
+                protIdx = Extreme(lastLow.Index, i, lowest: false);
+                trend = Direction.Bearish;
+                lowBroken = true;
+            }
+        }
+        return new StructureResult(swings, breaks, trend);
+    }
+
+    /// <summary>Every confirmed swing counts (more breaks, more noise). The original version.</summary>
+    public static StructureResult SimpleStructure(IReadOnlyList<Candle> c, int strength = 2)
     {
         var swings = FindSwings(c, strength);
         var breaks = new List<StructureBreak>();
@@ -66,14 +138,14 @@ public static class Smc
             if (lastHigh is not null && !highBroken && c[i].Close > lastHigh.Price)
             {
                 var kind = trend == Direction.Bearish ? BreakKind.CHoCH : BreakKind.BOS;
-                breaks.Add(new StructureBreak(i, c[i].TimeUtc, Direction.Bullish, kind, lastHigh.Price, lastHigh.Index));
+                breaks.Add(new StructureBreak(i, c[i].TimeUtc, Direction.Bullish, kind, lastHigh.Price, lastHigh.Index, lastHigh.TimeUtc));
                 trend = Direction.Bullish;
                 highBroken = true;
             }
             else if (lastLow is not null && !lowBroken && c[i].Close < lastLow.Price)
             {
                 var kind = trend == Direction.Bullish ? BreakKind.CHoCH : BreakKind.BOS;
-                breaks.Add(new StructureBreak(i, c[i].TimeUtc, Direction.Bearish, kind, lastLow.Price, lastLow.Index));
+                breaks.Add(new StructureBreak(i, c[i].TimeUtc, Direction.Bearish, kind, lastLow.Price, lastLow.Index, lastLow.TimeUtc));
                 trend = Direction.Bearish;
                 lowBroken = true;
             }

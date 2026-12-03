@@ -21,6 +21,8 @@ const T = {
     took: "✅ گرفتم", skippedBtn: "❌ نگرفتم", journalQ: "ژورنال:", pnl: "سود/ضرر", lotsLbl: "حجم",
     loadingChart: "در حال بارگذاری…", chartError: "بارگذاری چارت ناموفق بود",
     totalMoney: "مجموع $", takenCount: "گرفته‌شده",
+    liveScore: "📊 نتیجهٔ واقعی از {d}: {n} معامله، برد {w}٪، {r}R، میانگین {a}R — بک‌تست: برد {bw}٪، میانگین {ba}R.",
+    liveFew: "هنوز معاملهٔ کافی نیست (حدود ۲۰ لازم است).",
     offsetTitle: "قیمت بروکر شما (FTMO، FundedNext …)", offsetNote: "قیمت این برنامه با چارت بروکر شما کمی فرق دارد. قیمت فعلی طلا را از چارت بروکر بنویسید و «حساب کن» را بزنید، بعد ذخیره کنید. همهٔ سیگنال‌ها، حد ضرر، حد سود و چارت به قیمت بروکر شما جابه‌جا می‌شوند.",
     appPrice: "قیمت این برنامه", brokerPrice: "قیمت در چارت بروکر", calcOffset: "حساب کن", offsetLbl: "اختلاف ($)", offsetSaved: "✅ ذخیره شد — از بررسی بعدی اعمال می‌شود",
     title: "سیگنال طلا",
@@ -91,6 +93,8 @@ const T = {
     took: "✅ Took it", skippedBtn: "❌ Skipped", journalQ: "Journal:", pnl: "P/L", lotsLbl: "Size",
     loadingChart: "Loading…", chartError: "Could not load the chart",
     totalMoney: "Total $", takenCount: "Taken",
+    liveScore: "📊 Real results since {d}: {n} trades, {w}% won, {r}R, average {a}R — backtest: {bw}% won, average {ba}R.",
+    liveFew: "Not enough trades yet (about 20 needed).",
     offsetTitle: "Your broker's price (FTMO, FundedNext …)", offsetNote: "This app's price differs a little from your broker's chart. Type the current gold price from your broker's chart, press Calculate, then Save. All signals, SL, TP and the chart are shifted to your broker's prices.",
     appPrice: "App price", brokerPrice: "Price on broker chart", calcOffset: "Calculate", offsetLbl: "Difference ($)", offsetSaved: "✅ Saved — applied from the next check",
     title: "Gold Signals",
@@ -199,7 +203,7 @@ async function loadState() {
   renderState();
 }
 async function loadSignals() {
-  try { [data.signals, data.stats] = await Promise.all([api("signals?limit=40"), api("stats")]); } catch { return; }
+  try { [data.signals, data.stats, data.score] = await Promise.all([api("signals?limit=40"), api("stats"), api("score")]); } catch { return; }
   renderSignals(); renderStats();
 }
 async function loadNews() { try { data.news = await api("news"); } catch { return; } renderNews(); }
@@ -262,6 +266,12 @@ function renderStats() {
     cell(t("wins"), s.wins, "up") + cell(t("losses"), s.losses, "down") + cell(t("be"), s.breakEven) +
     cell(t("totalMoney"), (s.totalMoney > 0 ? "+" : "") + s.totalMoney.toFixed(2), s.totalMoney > 0 ? "up" : s.totalMoney < 0 ? "down" : "") +
     cell(t("takenCount"), s.taken) + cell(t("skippedBtn"), s.skipped);
+  const sc = data.score;
+  $("live-score").innerHTML = !sc ? "" : fill(t("liveScore"), {
+    d: fmtTime(sc.sinceUtc, { day: "numeric", month: "short", hour: undefined, minute: undefined }),
+    n: sc.trades, w: sc.winRate, r: (sc.totalR > 0 ? "+" : "") + sc.totalR,
+    bw: sc.backtestWinRate ?? "—", ba: sc.backtestAverageR ?? "—", a: sc.averageR,
+  }) + (sc.trades < 20 ? " " + t("liveFew") : "");
 }
 
 function renderSignals() {
@@ -429,12 +439,8 @@ async function loadChart() {
   if (tfChanged) chart.timeScale().fitContent();
   const ov = res.overview || { breaks: [], fvgs: [], orderBlocks: [], sweeps: [] };
   const toSec = (iso) => Math.floor(new Date(iso).getTime() / 1000);
+  // BOS / CHoCH are drawn as lines (see drawZones), not as arrows.
   const markers = [
-    ...ov.breaks.map((b) => ({
-      time: toSec(b.timeUtc), position: b.direction === "Bullish" ? "belowBar" : "aboveBar",
-      color: b.direction === "Bullish" ? "#26a69a" : "#ef5350",
-      shape: b.direction === "Bullish" ? "arrowUp" : "arrowDown", text: b.kind,
-    })),
     ...ov.sweeps.map((s) => ({
       time: toSec(s.timeUtc), position: s.direction === "Bullish" ? "belowBar" : "aboveBar",
       color: "#d4af37", shape: "circle", text: "$",
@@ -463,6 +469,11 @@ async function loadChart() {
   const lastTime = candles.length ? candles[candles.length - 1].time : 0;
   zones = {
     lastTime,
+    // A dashed line from the broken swing to the candle that closed beyond it, labelled in the middle.
+    lines: ov.breaks.map((b) => ({
+      from: toSec(b.swingTimeUtc), to: toSec(b.timeUtc), level: b.level, kind: b.kind,
+      bull: b.direction === "Bullish",
+    })),
     boxes: [
       ...ov.fvgs.map((f) => ({ from: toSec(f.timeUtc), to: lastTime, top: f.top, bottom: f.bottom, fill: f.direction === "Bullish" ? "rgba(38,166,154,.22)" : "rgba(239,83,80,.22)" })),
       ...ov.orderBlocks.map((o) => ({ from: toSec(o.timeUtc), to: lastTime, top: o.top, bottom: o.bottom, fill: o.direction === "Bullish" ? "rgba(38,166,154,.10)" : "rgba(239,83,80,.10)", stroke: o.direction === "Bullish" ? "#26a69a" : "#ef5350" })),
@@ -514,6 +525,23 @@ function drawZones() {
       ctx.strokeStyle = b.stroke; ctx.lineWidth = 1;
       ctx.strokeRect(x1 + 0.5, y1 + 0.5, x2 - x1, y2 - y1);
     }
+  }
+  for (const l of zones.lines || []) {
+    const x1 = ts.timeToCoordinate(l.from) ?? 0, x2 = ts.timeToCoordinate(l.to); // swing older than the chart: start at the left edge
+    const y = series.priceToCoordinate(l.level);
+    if (x1 == null || x2 == null || y == null) continue;
+    const color = l.bull ? "#26a69a" : "#ef5350";
+    const yy = Math.round(y) + 0.5;
+    ctx.setLineDash(l.kind === "CHoCH" ? [6, 3] : [3, 3]);
+    ctx.strokeStyle = color;
+    ctx.lineWidth = l.kind === "CHoCH" ? 1.5 : 1;
+    ctx.beginPath(); ctx.moveTo(x1, yy); ctx.lineTo(x2, yy); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.font = `${l.kind === "CHoCH" ? "bold " : ""}11px Segoe UI, sans-serif`;
+    ctx.fillStyle = color;
+    ctx.textAlign = "center";
+    ctx.textBaseline = l.bull ? "bottom" : "top";
+    ctx.fillText(l.kind, (x1 + x2) / 2, l.bull ? yy - 2 : yy + 2);
   }
   ctx.restore();
 }

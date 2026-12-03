@@ -155,6 +155,8 @@ api.MapGet("/backtest", (BacktestService b) => new
 
 api.MapPost("/backtest", (BacktestService b) => b.Start() ? Results.Accepted() : Results.Conflict(new { error = "already running" }));
 
+api.MapGet("/score", (ReportService reports) => reports.Score());
+
 api.MapGet("/sessions", () => MarketClock.Snapshot(DateTime.UtcNow));
 
 api.MapGet("/news", (NewsService news, IOptions<AppOptions> o) =>
@@ -178,6 +180,33 @@ if (app.Environment.IsDevelopment())
     });
     api.MapGet("/telegram-preview", (IEnumerable<IHostedService> hosted, string cmd) =>
         hosted.OfType<TelegramBot>().FirstOrDefault()?.Answer(cmd) ?? "bot not running");
+    // Development only: the Telegram chart picture for the last signal, or a made-up one at the current price.
+    api.MapGet("/chart-image", (MarketState state, SignalStore store, IOptions<AppOptions> o) =>
+    {
+        if (state.Candles.Count == 0) return Results.NotFound();
+        var c = state.Candles[^1].Close;
+        var sig = store.GetRecent(1).FirstOrDefault() ?? new Signal
+        {
+            Id = 0, Side = Side.Buy, OrderType = OrderType.Limit, Entry = c - 3, StopLoss = c - 8, Tp1 = c + 2, Tp2 = c + 7,
+            Tp3 = c + 17, ZoneTop = c - 2, ZoneBottom = c - 4, Score = 85,
+        };
+        var s = o.Value.Signals;
+        var png = ChartImage.Render(state.Candles, sig, SmcOverview.Build(state.Candles, DateTime.UtcNow, s.SwingStrength, s.ProtectedStructure));
+        return Results.File(png, "image/png");
+    });
+    // Development only: the weekly equity picture; made-up trades when there are no real ones yet.
+    api.MapGet("/equity-image", (ReportService reports) =>
+    {
+        var s = reports.Score();
+        var points = reports.EquityCurve();
+        if (points.Count == 0)
+        {
+            var total = 0.0;
+            points = new[] { 1.0, -1, 2.1, 0, -1, 1.5, 3.2, -1, 1 }
+                .Select((r, i) => (s.SinceUtc.AddDays(i), total += r)).ToList();
+        }
+        return Results.File(ChartImage.RenderEquity(points, s.BacktestAverageR ?? 0.31, s.SinceUtc), "image/png");
+    });
     api.MapPost("/telegram-test",async (TelegramNotifier tg, CancellationToken ct) =>
     {
         if (!tg.IsConfigured) return Results.BadRequest("Telegram is not set up");

@@ -60,6 +60,8 @@ public sealed class TelegramBot(
         "📋 /report — گزارش امروز\n" +
         "🧪 /backtest — امتحان استراتژی روی تاریخچه\n" +
         "💱 /offset — یکی کردن قیمت با بروکر (FTMO، FundedNext)\n" +
+        "📊 /score — نتیجهٔ واقعی از شروع تنظیمات فعلی\n" +
+        "🗓 /week — گزارش هفته\n" +
         "⚙️ /settings — تنظیمات (انتخاب وقت: آلمان، کابل، ...)\n\n" +
         "سیگنال‌های جدید خودکار برای شما فرستاده می‌شوند؛ لازم نیست چیزی بنویسید.";
 
@@ -168,6 +170,8 @@ public sealed class TelegramBot(
                 new { command = "report", description = "📋 گزارش روز" },
                 new { command = "backtest", description = "🧪 بک‌تست استراتژی" },
                 new { command = "offset", description = "💱 قیمت بروکر (FTMO، FundedNext)" },
+                new { command = "score", description = "📊 نتیجهٔ واقعی سیگنال‌ها" },
+                new { command = "week", description = "🗓 گزارش هفته" },
                 new { command = "settings", description = "⚙️ تنظیمات (وقت)" },
                 new { command = "help", description = "❓ راهنما و منو" },
             },
@@ -176,19 +180,30 @@ public sealed class TelegramBot(
         await PostAsync(http, baseUrl + "setMyShortDescription", new { short_description = ShortDescription }, ct);
     }
 
+    /// <summary>Posts to Telegram, trying up to 3 times on network errors (short connection drops happen).</summary>
     private async Task PostAsync(HttpClient http, string url, object body, CancellationToken ct)
     {
-        try
+        var name = url[(url.LastIndexOf('/') + 1)..];
+        for (var attempt = 1; attempt <= 3; attempt++)
         {
-            using var content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
-            using var response = await http.PostAsync(url, content, ct);
-            if (!response.IsSuccessStatusCode)
-                log.LogWarning("Telegram {Url} returned {Status}: {Body}", url[(url.LastIndexOf('/') + 1)..],
-                    response.StatusCode, await response.Content.ReadAsStringAsync(ct));
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            log.LogWarning(ex, "Could not set up the bot menu");
+            try
+            {
+                using var content = new StringContent(JsonSerializer.Serialize(body), Encoding.UTF8, "application/json");
+                using var response = await http.PostAsync(url, content, ct);
+                if (!response.IsSuccessStatusCode)
+                    log.LogWarning("Telegram {Name} returned {Status}: {Body}", name, response.StatusCode, await response.Content.ReadAsStringAsync(ct));
+                return;
+            }
+            catch (HttpRequestException ex) when (attempt < 3)
+            {
+                log.LogInformation("Telegram {Name} failed ({Message}); trying again", name, ex.Message);
+                await Task.Delay(TimeSpan.FromSeconds(5 * attempt), ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                log.LogWarning(ex, "Telegram {Name} failed", name);
+                return;
+            }
         }
     }
 
@@ -209,6 +224,8 @@ public sealed class TelegramBot(
             ("/settings", _) or (_, BtnSettings) => (SettingsText(), ZonePicker()),
             ("/risk", _) or (_, BtnRisk) => (RiskCommand(t), Keyboard),
             ("/offset", _) => (OffsetCommand(t), Keyboard),
+            ("/score", _) => (reports.ScoreText(), Keyboard),
+            ("/week", _) => (reports.WeeklyReport(DateTime.UtcNow), Keyboard),
             ("/report", _) or (_, BtnReport) => (reports.DailyReport(DateTime.UtcNow), Keyboard),
             ("/backtest", _) or (_, BtnBacktest) => (BacktestCommand(t), Keyboard),
             _ => (Help, Keyboard),

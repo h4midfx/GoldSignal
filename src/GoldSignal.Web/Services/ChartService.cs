@@ -6,7 +6,7 @@ namespace GoldSignal.Web.Services;
 /// Candles for the chart in M5, M15, H1, H4 or D1, with the SMC drawings for that timeframe.
 /// M15 reuses the worker's data; other timeframes are downloaded and kept until their next candle closes.
 /// </summary>
-public sealed class ChartService(ICandleProvider provider, MarketState state, ILogger<ChartService> log)
+public sealed class ChartService(ICandleProvider provider, MarketState state, Microsoft.Extensions.Options.IOptions<AppOptions> options, ILogger<ChartService> log)
 {
     public static readonly IReadOnlyDictionary<string, (string Interval, int Minutes)> Timeframes =
         new Dictionary<string, (string, int)>
@@ -55,7 +55,8 @@ public sealed class ChartService(ICandleProvider provider, MarketState state, IL
         }
 
         var shown = candles.Skip(Math.Max(0, candles.Count - count)).ToList();
-        var overview = SmcOverview.Build(candles, DateTime.UtcNow);
+        var s = options.Value.Signals;
+        var overview = SmcOverview.Build(candles, DateTime.UtcNow, s.SwingStrength, s.ProtectedStructure);
         if (t.Minutes >= 240) overview = overview with { Asia = null }; // the Asian range only makes sense below H4
         return (shown, overview);
     }
