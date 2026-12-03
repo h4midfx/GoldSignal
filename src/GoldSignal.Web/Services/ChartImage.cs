@@ -58,7 +58,7 @@ public static class ChartImage
             var y = Y(price);
             canvas.DrawLine(left, y, left + plotW, y, paint);
             paint.Color = Text;
-            canvas.DrawText(price.ToString("0.00", CultureInfo.InvariantCulture), left + plotW + 6, y + 4, SKTextAlign.Left, font, paint);
+            canvas.DrawText(price.ToString("F" + s.PriceDigits, CultureInfo.InvariantCulture), left + plotW + 6, y + 4, SKTextAlign.Left, font, paint);
             paint.Color = Grid;
         }
 
@@ -121,7 +121,7 @@ public static class ChartImage
             paint.Style = SKPaintStyle.Fill;
             canvas.DrawRect(SKRect.Create(left + plotW + 1, y - 9, right - 2, 18), paint);
             paint.Color = SKColors.Black;
-            canvas.DrawText(price.ToString("0.00", CultureInfo.InvariantCulture), left + plotW + 6, y + 4, SKTextAlign.Left, bold, paint);
+            canvas.DrawText(price.ToString("F" + s.PriceDigits, CultureInfo.InvariantCulture), left + plotW + 6, y + 4, SKTextAlign.Left, bold, paint);
             paint.Color = color;
             canvas.DrawText(label, left + plotW - 4, y - 4, SKTextAlign.Right, bold, paint);
         }
@@ -135,7 +135,7 @@ public static class ChartImage
         paint.Style = SKPaintStyle.Fill;
         paint.Color = s.Side == Side.Buy ? Up : Down;
         using var title = new SKFont(SKTypeface.FromFamilyName(null, SKFontStyle.Bold), 18);
-        canvas.DrawText($"XAUUSD M15  {(s.Side == Side.Buy ? "BUY" : "SELL")} {(s.OrderType == OrderType.Market ? "MARKET" : "LIMIT")}  #{s.Id}",
+        canvas.DrawText($"{SignalTexts.Market(s)} M15  {(s.Side == Side.Buy ? "BUY" : "SELL")} {(s.OrderType == OrderType.Market ? "MARKET" : "LIMIT")}  #{s.Id}",
             left + 4, 26, SKTextAlign.Left, title, paint);
         paint.Color = Text;
         canvas.DrawText($"Score {s.Score}/100", left + plotW - 4, 26, SKTextAlign.Right, font, paint);

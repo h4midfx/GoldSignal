@@ -106,13 +106,14 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         var buy = s.Side == Side.Buy;
         var sb = new StringBuilder();
         if (s.IsDemo) sb.AppendLine("🧪 <b>دمو — قیمت‌ها واقعی نیستند، معامله نکنید</b>");
-        sb.AppendLine($"{(buy ? "🟢" : "🔴")} <b>سیگنال {(buy ? "خرید" : "فروش")} طلا XAUUSD</b> — {(s.OrderType == OrderType.Market ? "مارکت" : "لیمیت")}");
+        sb.AppendLine($"{(buy ? "🟢" : "🔴")} <b>سیگنال {(buy ? "خرید" : "فروش")} {(s.PriceDigits == 3 ? "نقره" : "طلا")} {SignalTexts.Market(s)}</b> — {(s.OrderType == OrderType.Market ? "مارکت" : "لیمیت")}");
         sb.AppendLine();
-        sb.AppendLine($"ورود: <code>{P(s.Entry)}</code>");
-        sb.AppendLine($"حد ضرر: <code>{P(s.StopLoss)}</code>");
-        sb.AppendLine($"حد سود ۱: <code>{P(s.Tp1)}</code> (بستن ۵۰٪)");
-        sb.AppendLine($"حد سود ۲: <code>{P(s.Tp2)}</code> (بستن ۳۰٪)");
-        sb.AppendLine($"حد سود ۳: <code>{P(s.Tp3)}</code> (بستن ۲۰٪)");
+        var d = s.PriceDigits;
+        sb.AppendLine($"ورود: <code>{P(s.Entry, d)}</code>");
+        sb.AppendLine($"حد ضرر: <code>{P(s.StopLoss, d)}</code>");
+        sb.AppendLine($"حد سود ۱: <code>{P(s.Tp1, d)}</code> (بستن ۵۰٪)");
+        sb.AppendLine($"حد سود ۲: <code>{P(s.Tp2, d)}</code> (بستن ۳۰٪)");
+        sb.AppendLine($"حد سود ۳: <code>{P(s.Tp3, d)}</code> (بستن ۲۰٪)");
         if (!forChannel && s.Lots is { } lots && s.RiskMoney is { } money)
             sb.AppendLine($"📦 حجم پیشنهادی: <b>{lots.ToString("0.00", CultureInfo.InvariantCulture)} لات</b> (ریسک {money.ToString("0.00", CultureInfo.InvariantCulture)}$)");
         sb.AppendLine($"امتیاز: {s.Score}/100");
@@ -182,7 +183,7 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         var side = s.Side == Side.Buy ? "خرید" : "فروش";
         var demo = s.IsDemo ? "🧪 دمو — " : "";
         var result = s.ResultR is { } r ? $"\nنتیجه: {r.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R" : "";
-        return $"{demo}سیگنال #{s.Id} ({side} از {P(s.Entry)})\n{text}{result}";
+        return $"{demo}سیگنال #{s.Id}{(s.PriceDigits == 3 ? " " + SignalTexts.Market(s) : "")} ({side} از {P(s.Entry, s.PriceDigits)})\n{text}{result}";
     }
 
     public async Task SendUpdateAsync(Signal s, string text, CancellationToken ct)
@@ -313,7 +314,7 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         }
     }
 
-    private static string P(double price) => WebUtility.HtmlEncode(price.ToString("0.00", CultureInfo.InvariantCulture));
+    private static string P(double price, int digits = 2) => WebUtility.HtmlEncode(price.ToString("F" + digits, CultureInfo.InvariantCulture));
 
     /// <summary>The signal text without lot size or journal buttons (for the channel and for subscribers).</summary>
     public string PublicSignalText(Signal s) => NewSignalText(s, forChannel: true);

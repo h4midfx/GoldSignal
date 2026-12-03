@@ -11,6 +11,8 @@ public interface ICandleProvider
     bool IsDemo { get; }
     /// <summary>The latest closed 15-minute candles, oldest first.</summary>
     Task<IReadOnlyList<Candle>> GetM15Async(int count, CancellationToken ct);
+    /// <summary>The latest closed 15-minute candles of another market (for example "XAG/USD" silver), oldest first.</summary>
+    Task<IReadOnlyList<Candle>> GetM15Async(string symbol, int count, CancellationToken ct);
     /// <summary>As many closed 15-minute candles as the source allows in <paramref name="requests"/> requests.</summary>
     Task<IReadOnlyList<Candle>> GetHistoryAsync(int requests, CancellationToken ct);
     /// <summary>Closed candles of any timeframe for the chart ("5min", "15min", "1h", "4h", "1day").</summary>
@@ -25,6 +27,9 @@ public sealed class TwelveDataProvider(HttpClient http, IOptions<AppOptions> opt
 
     public async Task<IReadOnlyList<Candle>> GetM15Async(int count, CancellationToken ct) =>
         await FetchAsync(count, null, ct);
+
+    public async Task<IReadOnlyList<Candle>> GetM15Async(string symbol, int count, CancellationToken ct) =>
+        await FetchAsync(count, null, ct, symbol: symbol);
 
     public async Task<IReadOnlyList<Candle>> GetCandlesAsync(string interval, int count, CancellationToken ct) =>
         await FetchAsync(count, null, ct, interval);
@@ -47,12 +52,12 @@ public sealed class TwelveDataProvider(HttpClient http, IOptions<AppOptions> opt
         return all;
     }
 
-    private async Task<List<Candle>> FetchAsync(int count, DateTime? endUtc, CancellationToken ct, string interval = "15min")
+    private async Task<List<Candle>> FetchAsync(int count, DateTime? endUtc, CancellationToken ct, string interval = "15min", string? symbol = null)
     {
         var minutes = interval switch { "5min" => 5, "1h" => 60, "4h" => 240, "1day" => 1440, _ => 15 };
         var o = options.Value;
         var url = "https://api.twelvedata.com/time_series" +
-                  $"?symbol={Uri.EscapeDataString(o.Symbol)}&interval={interval}&outputsize={count}" +
+                  $"?symbol={Uri.EscapeDataString(symbol ?? o.Symbol)}&interval={interval}&outputsize={count}" +
                   $"&timezone=UTC&order=asc&apikey={Uri.EscapeDataString(o.TwelveDataApiKey)}";
         if (endUtc is { } e) url += "&end_date=" + Uri.EscapeDataString(e.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture));
         using var response = await http.GetAsync(url, ct);
@@ -85,10 +90,12 @@ public sealed class TwelveDataProvider(HttpClient http, IOptions<AppOptions> opt
 /// Made-up prices (a random walk with trends) so the app can be tried without an API key.
 /// Signals from it are marked DEMO and must never be traded.
 /// </summary>
-public sealed class DemoCandleProvider : ICandleProvider
+public sealed class DemoCandleProvider(int seed = 42, double startPrice = 4000) : ICandleProvider
 {
     private readonly List<Candle> _candles = [];
-    private readonly Random _rng = new(42);
+    private readonly Random _rng = new(seed);
+    private readonly Dictionary<string, DemoCandleProvider> _others = [];
+    private readonly double _scale = startPrice / 4000;
     private readonly Lock _lock = new();
     private double _drift;
     private int _regimeLeft;
@@ -104,7 +111,7 @@ public sealed class DemoCandleProvider : ICandleProvider
             if (_candles.Count == 0)
             {
                 var t = lastClosed.AddDays(-180);
-                var price = 4000.0;
+                var price = startPrice;
                 for (; t <= lastClosed; t = t.AddMinutes(15)) price = AddCandle(t, price);
             }
             else
@@ -115,6 +122,18 @@ public sealed class DemoCandleProvider : ICandleProvider
             IReadOnlyList<Candle> result = _candles.Skip(Math.Max(0, _candles.Count - count)).ToList();
             return Task.FromResult(result);
         }
+    }
+
+    /// <summary>Other markets get their own made-up prices (silver around 31).</summary>
+    public Task<IReadOnlyList<Candle>> GetM15Async(string symbol, int count, CancellationToken ct)
+    {
+        DemoCandleProvider other;
+        lock (_lock)
+        {
+            if (!_others.TryGetValue(symbol, out other!))
+                _others[symbol] = other = new DemoCandleProvider(symbol.Sum(c => c), symbol.StartsWith("XAG", StringComparison.OrdinalIgnoreCase) ? 31 : 100);
+        }
+        return other.GetM15Async(count, ct);
     }
 
     public async Task<IReadOnlyList<Candle>> GetHistoryAsync(int requests, CancellationToken ct) =>
@@ -139,10 +158,10 @@ public sealed class DemoCandleProvider : ICandleProvider
         if (!MarketClock.IsMarketOpen(t)) return open;
         if (_regimeLeft-- <= 0)
         {
-            _drift = (_rng.NextDouble() - 0.5) * 1.2;
+            _drift = (_rng.NextDouble() - 0.5) * 1.2 * _scale;
             _regimeLeft = _rng.Next(20, 120);
         }
-        var vol = 3.0;
+        var vol = 3.0 * _scale;
         var close = open + _drift + Gauss() * vol;
         var high = Math.Max(open, close) + Math.Abs(Gauss()) * vol * 0.6;
         var low = Math.Min(open, close) - Math.Abs(Gauss()) * vol * 0.6;
@@ -153,7 +172,7 @@ public sealed class DemoCandleProvider : ICandleProvider
     private double Gauss() =>
         Math.Sqrt(-2 * Math.Log(1 - _rng.NextDouble())) * Math.Cos(2 * Math.PI * _rng.NextDouble());
 
-    private static double R(double v) => Math.Round(v, 2);
+    private double R(double v) => Math.Round(v, _scale < 0.1 ? 3 : 2);
 
     private static DateTime Floor(DateTime t) =>
         new(t.Ticks - t.Ticks % TimeSpan.FromMinutes(15).Ticks, DateTimeKind.Utc);

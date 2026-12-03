@@ -71,10 +71,20 @@ public sealed class SignalWorker(
             shadow.Record(candles); // the shadow strategy is only recorded, never sent
             var blackout = NewsFilter.ActiveBlackout(events, now, settings.NewsBlackoutBeforeMinutes, settings.NewsBlackoutAfterMinutes);
 
+            // Other markets (silver…): their own prices; a failure there never stops gold.
+            var markets = new Dictionary<string, IReadOnlyList<Candle>>(StringComparer.OrdinalIgnoreCase) { [MainSymbol] = candles };
+            foreach (var symbol in options.Value.ExtraSymbols.Where(s => !s.Equals(MainSymbol, StringComparison.OrdinalIgnoreCase)).Distinct())
+            {
+                try { markets[symbol] = await provider.GetM15Async(symbol, 1500, ct); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Could not load prices for {Symbol}", symbol); }
+            }
+
             foreach (var sig in store.GetOpen())
             {
+                // Each signal is followed on its own market's prices (old signals are gold).
+                if (!markets.TryGetValue(MarketOf(sig), out var marketCandles)) continue;
                 var (oldStatus, oldTp) = (sig.Status, sig.TpHit);
-                var changed = SignalTracker.Update(sig, candles);
+                var changed = SignalTracker.Update(sig, marketCandles);
                 if (blackout is not null) changed |= SignalTracker.CancelPending(sig, now, "news");
                 if (!changed) continue;
                 store.Update(sig);
@@ -107,41 +117,12 @@ public sealed class SignalWorker(
                     $"⚠️ <b>هشدار ریسک</b>\n{ReportService.M(risk.DailyUsed)} از حد ضرر روزانهٔ {ReportService.M(risk.DailyLimit)} استفاده شده. امروز محتاط باشید.", ct);
 
             var result = SignalEngine.Evaluate(candles, now, settings, blackout, provider.IsDemo);
-            if (result.Signal is { } signal && store.GetOpen().Count == 0)
+            await TrySendSignalAsync(MainSymbol, result.Signal, candles, risk, day, now, ct);
+            foreach (var (symbol, other) in markets.Where(m => !m.Key.Equals(MainSymbol, StringComparison.OrdinalIgnoreCase)))
             {
-                if (!risk.CanTrade)
-                {
-                    // Setup found but the prop rules say stop: tell the trader once a day.
-                    if (_sentToday.Add(day + ":block:" + risk.BlockReason))
-                        await telegram.SendTextAsync(
-                            "⛔ <b>سیگنال داده نشد</b>\n" + ReportService.BlockDari.GetValueOrDefault(risk.BlockReason!, risk.BlockReason!) +
-                            "\nبرای جزئیات: /risk", ct);
-                }
-                else
-                {
-                    var rs = botSettings.Risk;
-                    signal.RiskMoney = risk.NextRiskMoney;
-                    signal.Lots = RiskRules.Lots(risk.NextRiskMoney, signal.Entry, signal.StopLoss, rs.ContractSize);
-                    if (store.TryInsert(signal))
-                    {
-                        log.LogInformation("New {Side} {Type} signal #{Id} at {Entry} (score {Score})",
-                            signal.Side, signal.OrderType, signal.Entry, signal.Score, signal.Id);
-                        byte[] png = [];
-                        try
-                        {
-                            var overview = SmcOverview.Build(candles, now, settings.SwingStrength, settings.ProtectedStructure);
-                            png = ChartImage.Render(candles, signal, overview);
-                            await telegram.SendPhotoAsync(png, $"XAUUSD {(signal.Side == Side.Buy ? "BUY" : "SELL")} #{signal.Id}", ct);
-                        }
-                        catch (Exception ex) when (ex is not OperationCanceledException)
-                        {
-                            log.LogWarning(ex, "Could not draw the signal chart");
-                        }
-                        await telegram.SendNewSignalAsync(signal, ct);
-                        signal.SentTo = await subscribers.BroadcastSignalAsync(signal, png, ct);
-                        if (signal.SentTo.Count > 0) store.Update(signal);
-                    }
-                }
+                if (IsStale(other, now)) continue;
+                var otherResult = SignalEngine.Evaluate(other, now, settings, blackout, provider.IsDemo);
+                await TrySendSignalAsync(symbol, otherResult.Signal, other, reports.Risk(now), day, now, ct);
             }
 
             if (botSettings.TryClaimDailyReport(now))
@@ -170,6 +151,58 @@ public sealed class SignalWorker(
         {
             _runGate.Release();
         }
+    }
+
+    private string MainSymbol => options.Value.Symbol;
+
+    /// <summary>The market a signal belongs to: its own symbol, or gold for anything that is not another configured market.</summary>
+    private string MarketOf(Signal s) =>
+        options.Value.ExtraSymbols.FirstOrDefault(x => x.Equals(s.Symbol, StringComparison.OrdinalIgnoreCase)) ?? MainSymbol;
+
+    /// <summary>Ounces per lot: gold from the risk settings (usually 100), silver 5000.</summary>
+    private double ContractSize(Signal s) =>
+        s.Symbol.StartsWith("XAG", StringComparison.OrdinalIgnoreCase) ? SubscriberBot.ContractSize(s) : botSettings.Risk.ContractSize;
+
+    /// <summary>
+    /// Sends a new setup of one market, unless that market already has an open signal (one at a time per market)
+    /// or the prop rules say stop. The risk rules count open trades of all markets together.
+    /// </summary>
+    private async Task TrySendSignalAsync(string symbol, Signal? signal, IReadOnlyList<Candle> candles, RiskStatus risk, string day,
+        DateTime now, CancellationToken ct)
+    {
+        if (signal is null || store.GetOpen().Any(s => MarketOf(s).Equals(symbol, StringComparison.OrdinalIgnoreCase))) return;
+        signal.Symbol = symbol;
+        if (!symbol.Equals(MainSymbol, StringComparison.OrdinalIgnoreCase))
+            signal.SetupKey = symbol + ":" + signal.SetupKey; // gold keys stay as they were
+        if (!risk.CanTrade)
+        {
+            // Setup found but the prop rules say stop: tell the trader once a day.
+            if (_sentToday.Add(day + ":block:" + risk.BlockReason))
+                await telegram.SendTextAsync(
+                    "⛔ <b>سیگنال داده نشد</b>\n" + ReportService.BlockDari.GetValueOrDefault(risk.BlockReason!, risk.BlockReason!) +
+                    "\nبرای جزئیات: /risk", ct);
+            return;
+        }
+        signal.RiskMoney = risk.NextRiskMoney;
+        signal.Lots = RiskRules.Lots(risk.NextRiskMoney, signal.Entry, signal.StopLoss, ContractSize(signal));
+        if (!store.TryInsert(signal)) return;
+        log.LogInformation("New {Symbol} {Side} {Type} signal #{Id} at {Entry} (score {Score})",
+            symbol, signal.Side, signal.OrderType, signal.Entry, signal.Score, signal.Id);
+        var settings = options.Value.Signals;
+        byte[] png = [];
+        try
+        {
+            var overview = SmcOverview.Build(candles, now, settings.SwingStrength, settings.ProtectedStructure);
+            png = ChartImage.Render(candles, signal, overview);
+            await telegram.SendPhotoAsync(png, $"{SignalTexts.Market(signal)} {(signal.Side == Side.Buy ? "BUY" : "SELL")} #{signal.Id}", ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogWarning(ex, "Could not draw the signal chart");
+        }
+        await telegram.SendNewSignalAsync(signal, ct);
+        signal.SentTo = await subscribers.BroadcastSignalAsync(signal, png, ct);
+        if (signal.SentTo.Count > 0) store.Update(signal);
     }
 
     /// <summary>Weekly text report plus the live equity picture, to your own chat only.</summary>

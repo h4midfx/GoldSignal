@@ -10,6 +10,11 @@ public sealed class AppOptions
     public string DataProvider { get; set; } = "Demo";
     public string TwelveDataApiKey { get; set; } = "";
     public string Symbol { get; set; } = "XAU/USD";
+    /// <summary>
+    /// More markets to scan with the same strategy, for example ["XAG/USD"] for silver. Each costs about 96 more
+    /// Twelve Data requests a day (free plan: 800). Empty = gold only.
+    /// </summary>
+    public List<string> ExtraSymbols { get; set; } = [];
     public string TelegramBotToken { get; set; } = "";
     public string TelegramChatId { get; set; } = "";
     /// <summary>

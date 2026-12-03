@@ -180,3 +180,9 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - A second, much simpler strategy runs in the **shadow**: a London breakout (Asian range 00:00–07:00 UTC; first 15-minute close outside it before 10:00 UTC; stop at the middle of the range; target 2R; closed at 16:00 UTC if neither is hit). It is **only recorded** (`data/shadow-london.json`), never sent.
 - `/analysis` in Telegram and the analysis card on the 🧪 Backtest tab compare it with the SMC strategy: live since the settings went live, and on the backtest's price history (`/api/shadow`).
 - Use it as a reference point: if after 30+ trades the plain breakout does better per trade than SMC, the SMC filters are not adding value.
+
+## Step 14 features (silver as a second market)
+- Turn on more markets in `appsettings.Local.json`: `"GoldSignal": { "ExtraSymbols": ["XAG/USD"] }`. The same SMC strategy scans silver every 15 minutes (about 96 more Twelve Data requests a day; the free plan has 800).
+- One open signal at a time **per market**; the prop risk rules (daily loss, open risk) count all markets together.
+- Silver signals show 3 decimals, say XAGUSD/نقره, and use 5000 oz per lot for the lot size (yours and subscribers'). The broker price offset (`/offset`) is for gold only.
+- The web page's chart and analysis still show gold; silver signals appear in the signal list, Telegram, the status page and the reports.

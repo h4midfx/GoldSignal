@@ -15,6 +15,10 @@ public sealed class OffsetCandleProvider(ICandleProvider inner, BotSettings sett
     public async Task<IReadOnlyList<Candle>> GetM15Async(int count, CancellationToken ct) =>
         Shift(await inner.GetM15Async(count, ct));
 
+    // The broker offset is for gold only; other markets come as they are.
+    public Task<IReadOnlyList<Candle>> GetM15Async(string symbol, int count, CancellationToken ct) =>
+        inner.GetM15Async(symbol, count, ct);
+
     public async Task<IReadOnlyList<Candle>> GetCandlesAsync(string interval, int count, CancellationToken ct) =>
         Shift(await inner.GetCandlesAsync(interval, count, ct));
 
