@@ -24,6 +24,7 @@ public sealed class SubscriberBot(
     AutoTradeBot autoBot,
     PropBot propBot,
     MyPage myPage,
+    AutoTradeStore autoAccounts,
     IOptions<AppOptions> options,
     ILogger<SubscriberBot> log)
 {
@@ -963,6 +964,16 @@ public sealed class SubscriberBot(
             case "/leaders": return LeadersAdmin(DateTime.UtcNow);
             default: return null;
         }
+    }
+
+    /// <summary>👑 → «📈 فعالیت کاربران»: summary and users who may leave, with gift buttons.</summary>
+    public (string Text, string Markup) ActivityView()
+    {
+        var now = DateTime.UtcNow;
+        var rows = UserActivity.Rows(subs.All().Where(u => u.ChatId != AdminId), now);
+        var summary = UserActivity.Summary(rows, autoAccounts.All().Select(a => a.ChatId), now);
+        var publicUrl = options.Value.PublicUrl.TrimEnd('/');
+        return UserActivity.Telegram(rows, summary, publicUrl.Length > 0 ? publicUrl + "/admin/users" : "http://localhost:5190/admin/users");
     }
 
     /// <summary>The admin's view of this month's race, with full names.</summary>

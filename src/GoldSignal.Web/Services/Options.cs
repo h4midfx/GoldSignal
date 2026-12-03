@@ -19,6 +19,8 @@ public sealed class AppOptions
     public List<string> ShadowSymbols { get; set; } = ["BTC/USD"];
     /// <summary>The address this bot is reachable at from the internet (e.g. https://gold.example.com); "" = local only, no subscriber pages.</summary>
     public string PublicUrl { get; set; } = "";
+    /// <summary>Send the nightly backup (zip) to your own Telegram chat, so it survives a dead PC or server.</summary>
+    public bool BackupToTelegram { get; set; } = true;
     public string TelegramBotToken { get; set; } = "";
     public string TelegramChatId { get; set; } = "";
     /// <summary>

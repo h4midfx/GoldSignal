@@ -235,3 +235,7 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - Ranked by invited friends who made their **first purchase** this month, then by friends who joined. Only buyers count for prizes, so fake accounts win nothing.
 - On the 1st of each month, places 1–3 get **10 / 5 / 3 free signals** automatically and a congratulations message; you get the result list. The first month after this update is not paid backwards.
 - 👑 → «🏆 جدول دعوت این ماه» (full names), «🏆 روشن / خاموش», «✏️ جایزه‌ها» (e.g. `10 5 3`; `/sales prizes …`).
+
+## Step 29–30 features (backups to Telegram, user activity)
+- **Nightly backup to Telegram (29):** the daily backup (database, subscribers, settings, auto-trade accounts, shadow markets) is zipped and sent to your own chat once a day, so it survives a dead PC or server. Secrets are never in it: no `appsettings.Local.json`, no MetaApi token. 📊 → «💾 پشتیبان همین حالا» sends one right away. Off: `"BackupToTelegram": false`. To restore: stop the bot, put the files into `data/`, start it.
+- **User activity (30):** 👑 → «📈 فعالیت و در خطر رفتن»: users, active in 7/30 days, paying, VIP, auto trade, gone, and **paying users who may leave** (VIP ends within 7 days, VIP ended and not renewed, signals used up, not seen for 14 days), each with a «🎁 +2» gift button. The full table is the web page `/admin/users` (behind the web password).

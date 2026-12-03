@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Globalization;
 using GoldSignal.Core;
 using Microsoft.Extensions.Options;
@@ -67,29 +68,83 @@ public sealed class UptimeService(SignalStore store, BotSettings settings, IOpti
         catch (IOException ex) { log.LogWarning(ex, "Could not write the heartbeat"); }
     }
 
-    /// <summary>Once a day: copies the database and settings to data/backups/yyyy-MM-dd and removes old copies.</summary>
-    public void DailyBackup(DateTime nowUtc)
+    /// <summary>
+    /// The files a backup holds besides the database. Secrets are left out on purpose: the MetaApi token
+    /// (metaapi-token.txt) and appsettings.Local.json never go into a backup that may be sent to Telegram.
+    /// </summary>
+    public static readonly string[] BackupFiles =
+        ["bot-settings.json", "subscribers.json", "autotrade.json", "shadow-markets.json", "shadow-london.json"];
+
+    /// <summary>Once a day: copies the database and settings to data/backups/yyyy-MM-dd and removes old copies.
+    /// Returns the new folder, or null when today's backup already exists or failed.</summary>
+    public string? DailyBackup(DateTime nowUtc)
     {
         var root = Path.Combine(Folder, "backups");
         var dir = Path.Combine(root, nowUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-        if (Directory.Exists(dir)) return;
+        if (Directory.Exists(dir)) return null;
         try
         {
-            Directory.CreateDirectory(dir);
-            store.BackupTo(Path.Combine(dir, "goldsignal.db"));
-            foreach (var name in new[] { "bot-settings.json", "subscribers.json" })
-            {
-                var src = Path.Combine(Folder, name);
-                if (File.Exists(src)) File.Copy(src, Path.Combine(dir, name), overwrite: true);
-            }
+            WriteBackup(dir);
             foreach (var old in Directory.GetDirectories(root).OrderByDescending(d => d).Skip(KeepBackups))
                 Directory.Delete(old, recursive: true);
             log.LogInformation("Backup written to {Dir}", dir);
+            return dir;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
         {
             log.LogWarning(ex, "Daily backup failed");
             try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+            return null;
         }
+    }
+
+    private void WriteBackup(string dir)
+    {
+        Directory.CreateDirectory(dir);
+        store.BackupTo(Path.Combine(dir, "goldsignal.db"));
+        foreach (var name in BackupFiles)
+        {
+            var src = Path.Combine(Folder, name);
+            if (File.Exists(src)) File.Copy(src, Path.Combine(dir, name), overwrite: true);
+        }
+    }
+
+    /// <summary>A backup folder as a zip file in memory (for Telegram, which takes up to 50 MB).</summary>
+    public static byte[] Zip(string dir)
+    {
+        using var ms = new MemoryStream();
+        using (var zip = new System.IO.Compression.ZipArchive(ms, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+            foreach (var file in Directory.GetFiles(dir))
+                zip.CreateEntryFromFile(file, Path.GetFileName(file), System.IO.Compression.CompressionLevel.Optimal);
+        return ms.ToArray();
+    }
+
+    /// <summary>A fresh backup right now, zipped (the «💾 Backup now» button). Nothing is kept on disk.</summary>
+    public byte[] ZipNow()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "goldsignal-backup-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            WriteBackup(dir);
+            return Zip(dir);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>Sends a backup zip to your own Telegram chat, unless it is too big for Telegram.</summary>
+    public async Task SendAsync(TelegramNotifier telegram, byte[] zip, DateTime nowUtc, CancellationToken ct)
+    {
+        var name = $"goldsignal-backup-{nowUtc:yyyy-MM-dd-HHmm}.zip";
+        if (zip.Length > 45 * 1024 * 1024)
+        {
+            await telegram.SendTextAsync($"💾 پشتیبان {zip.Length / 1024 / 1024} مگابایت است، برای تلگرام بزرگ است؛ فقط در data/backups ماند.", ct);
+            return;
+        }
+        await telegram.SendPrivateDocumentAsync(zip, name,
+            $"💾 پشتیبان {settings.Day(nowUtc)} {settings.Time(nowUtc)} — سیگنال‌ها، ژورنال، مشترکین، تنظیمات ({zip.Length / 1024} KB). " +
+            "برای برگرداندن: فایل‌ها را در پوشهٔ data بگذارید (ربات خاموش). توکن‌ها و رمزها داخلش نیستند.", ct);
     }
 }

@@ -26,6 +26,7 @@ public sealed class TelegramBot(
     MarketShadowService marketShadow,
     AutoTradeBot autoBot,
     PropBot propBot,
+    UptimeService uptime,
     ILogger<TelegramBot> log) : BackgroundService
 {
     private static readonly Dictionary<string, string> WhyDari = new()
@@ -341,6 +342,8 @@ public sealed class TelegramBot(
         if (trimmed.StartsWith("/export", StringComparison.OrdinalIgnoreCase))
             await notifier.SendPrivateDocumentAsync(ExportCsv(store.GetAll()),
                 $"goldsignal-{DateTime.UtcNow:yyyy-MM-dd}.csv", "📤 همهٔ سیگنال‌ها (وقت‌ها به UTC)", ct);
+        if (trimmed.StartsWith("/backup", StringComparison.OrdinalIgnoreCase))
+            await uptime.SendAsync(notifier, uptime.ZipNow(), DateTime.UtcNow, ct);
     }
 
     private static bool IsKeyboardButton(string text) =>
@@ -353,7 +356,7 @@ public sealed class TelegramBot(
     {
         inline_keyboard = new[]
         {
-            new[] { B("👥 کاربران", "cmd:/users"), B("💳 پرداخت‌ها", "cmd:/payments") },
+            new[] { B("👥 کاربران", "cmd:/users"), B("📈 فعالیت و در خطر رفتن", "cmd:/activity"), B("💳 پرداخت‌ها", "cmd:/payments") },
             new[] { B("⚙️ تنظیمات فروش", "cmd:/sales"), B("✏️ تغییر تنظیمات", "ask:/sales") },
             new[] { B("🎁 هدیه / دسترسی رایگان", "ask:/give"), B("➖ کم کردن سیگنال", "ask:/take") },
             new[] { B("⛔ بلاک", "ask:/block"), B("✅ آزاد کردن", "ask:/unblock") },
@@ -370,7 +373,7 @@ public sealed class TelegramBot(
         inline_keyboard = new[]
         {
             new[] { B("📊 نتیجهٔ واقعی", "cmd:/score"), B("🗓 گزارش هفته", "cmd:/week") },
-            new[] { B("📤 فایل CSV همهٔ سیگنال‌ها", "cmd:/export") },
+            new[] { B("📤 فایل CSV همهٔ سیگنال‌ها", "cmd:/export"), B("💾 پشتیبان همین حالا", "cmd:/backup") },
             new[] { B("💱 قیمت بروکر", "cmd:/offset"), B("💱 تنظیم با قیمت بروکر", "ask:/offset broker") },
             new[] { B("🧪 اجرای بک‌تست", "cmd:/backtest run"), B("🌑 BTC و بازار سایه‌ای", "cmd:/markets") },
         },
@@ -465,6 +468,8 @@ public sealed class TelegramBot(
             (_, BtnClose) => CloseCommand("/close"),
             ("/analysis", _) or (_, BtnAnalysis) => (reports.AnalysisText(), Keyboard),
             ("/export", _) => ("📤 فایل CSV همهٔ سیگنال‌ها را می‌فرستم…", Keyboard),
+            ("/backup", _) => ("💾 پشتیبان کامل را می‌سازم و می‌فرستم…", Keyboard),
+            ("/activity", _) => subscribers.ActivityView(),
             ("/journal", _) => JournalCommand(t),
             ("/report", _) or (_, BtnReport) => (reports.DailyReport(DateTime.UtcNow), Keyboard),
             ("/backtest", _) or (_, BtnBacktest) => (BacktestCommand(t), Keyboard),

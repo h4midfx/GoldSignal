@@ -65,7 +65,11 @@ public sealed class SignalWorker(
             var now = DateTime.UtcNow;
             if (uptime.StartupMessage(now) is { } offline) await telegram.SendTextAsync(offline, ct);
             uptime.Beat(now);
-            uptime.DailyBackup(now);
+            if (uptime.DailyBackup(now) is { } backupDir && options.Value.BackupToTelegram)
+            {
+                try { await uptime.SendAsync(telegram, UptimeService.Zip(backupDir), now, ct); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.LogWarning(ex, "Could not zip the backup"); }
+            }
             await subscribers.SendRemindersAsync(now, ct);
             var events = await news.GetEventsAsync(ct);
             var candles = await provider.GetM15Async(1500, ct);

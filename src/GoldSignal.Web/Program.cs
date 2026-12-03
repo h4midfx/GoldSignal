@@ -259,6 +259,14 @@ api.MapGet("/score", (ReportService reports) => reports.Score());
 api.MapGet("/sessions", () => MarketClock.Snapshot(DateTime.UtcNow));
 
 app.MapGet("/status", () => Results.Redirect("/status.html"));
+// The admin's user table (not a public path, so the web password protects it once online).
+app.MapGet("/admin/users", (SubscriberStore subs, AutoTradeStore autoAccounts, BotSettings settings, IOptions<AppOptions> o) =>
+{
+    var now = DateTime.UtcNow;
+    var adminId = long.TryParse(o.Value.TelegramChatId, out var id) ? id : 0;
+    var rows = UserActivity.Rows(subs.All().Where(u => u.ChatId != adminId), now);
+    return Results.Content(UserActivity.Html(rows, UserActivity.Summary(rows, autoAccounts.All().Select(a => a.ChatId), now), settings, now), "text/html; charset=utf-8");
+});
 // A subscriber's private page (the long random key is the only access check; same answer for wrong and blocked keys).
 app.MapGet("/me/{key}", (string key, MyPage page) =>
     page.Render(key, DateTime.UtcNow) is { } html ? Results.Content(html, "text/html; charset=utf-8") : Results.NotFound());
