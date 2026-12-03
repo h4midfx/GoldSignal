@@ -30,6 +30,7 @@ public sealed class SignalWorker(
     UptimeService uptime,
     SubscriberBot subscribers,
     ShadowService shadow,
+    MarketShadowService marketShadow,
     AutoTrader autoTrader,
     IOptions<AppOptions> options,
     ILogger<SignalWorker> log) : BackgroundService
@@ -92,7 +93,7 @@ public sealed class SignalWorker(
                 if (TelegramNotifier.DescribeChange(oldStatus, oldTp, sig) is { } text)
                 {
                     await telegram.SendUpdateAsync(sig, text, ct);
-                    await subscribers.BroadcastUpdateAsync(sig, oldStatus, oldTp, ct);
+                    if (await subscribers.BroadcastUpdateAsync(sig, oldStatus, oldTp, ct)) store.Update(sig); // refund recorded
                     await AutoTradeAsync(() => autoTrader.OnUpdateAsync(sig, ct));
                 }
             }
@@ -127,6 +128,8 @@ public sealed class SignalWorker(
                 await TrySendSignalAsync(symbol, otherResult.Signal, other, reports.Risk(now), day, now, ct);
             }
 
+            await marketShadow.RunAsync(now, blackout, ct); // BTC…: recorded only, never sent
+
             if (botSettings.TryClaimDailyReport(now))
             {
                 await telegram.SendTextAsync(reports.DailyReport(now), ct);
@@ -141,6 +144,10 @@ public sealed class SignalWorker(
             state.LastRunUtc = now;
             state.LastError = null;
             state.Risk = reports.Risk(now);
+
+            // After the state is fresh: win-back messages and the VIP morning summary (never stop the loop).
+            try { await subscribers.SendDailyMessagesAsync(now, events, ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Daily user messages failed"); }
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

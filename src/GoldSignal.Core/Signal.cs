@@ -61,6 +61,16 @@ public sealed class Signal
     /// <summary>Telegram chat IDs of the subscribers who received this signal (they also get its TP/SL updates).</summary>
     public List<long> SentTo { get; set; } = [];
 
+    /// <summary>Subscribers who paid one signal from their balance for this one (VIP and free users are not here).</summary>
+    public List<long> PaidBy { get; set; } = [];
+
+    /// <summary>The paid signals were given back because the limit order never filled.</summary>
+    public bool CreditsRefunded { get; set; }
+
+    /// <summary>Should the paid signals go back? Only when it expired or was cancelled before the entry was ever filled.</summary>
+    public bool RefundDue => !CreditsRefunded && PaidBy.Count > 0 && FilledUtc is null &&
+                             Status is SignalStatus.Expired or SignalStatus.Cancelled;
+
     public bool IsOpen => Status is SignalStatus.Pending or SignalStatus.Active;
 
     /// <summary>The result that counts for the trader's money: their own close if given, else the bot's.</summary>

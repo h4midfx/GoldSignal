@@ -51,6 +51,12 @@ public sealed class SalesSettings
     public bool ChannelTeaser { get; set; } = true;
     /// <summary>Who may connect MT5 for auto trading (the admin always may): "off", "vip" (VIP and unlimited users) or "all".</summary>
     public string AutoTrade { get; set; } = "vip";
+    /// <summary>Give the signal back to users who paid for it when its limit order never fills (expired / cancelled).</summary>
+    public bool RefundUntriggered { get; set; } = true;
+    /// <summary>3 days after a user's signals run out, show what the bot did since (only when it made money).</summary>
+    public bool WinBack { get; set; } = true;
+    /// <summary>A short market summary every weekday morning for VIP members.</summary>
+    public bool VipDaily { get; set; } = true;
     /// <summary>Most subscriber accounts connected at once (each costs a MetaApi fee).</summary>
     public int AutoTradeMaxAccounts { get; set; } = 20;
     /// <summary>Which built-in packages were already added to this file (so a deleted one is not added again).</summary>
@@ -106,6 +112,11 @@ public sealed class Subscriber
     /// <summary>The VIP end time the "ends soon" reminder was sent for, and the one the "ended" message was sent for.</summary>
     public DateTime? VipSoonNoticeFor { get; set; }
     public DateTime? VipEndedNoticeFor { get; set; }
+    /// <summary>When the balance last reached 0 (for the win-back message), and which run-out it was sent for.</summary>
+    public DateTime? OutOfCreditsUtc { get; set; }
+    public DateTime? WinBackSentFor { get; set; }
+    /// <summary>Local date (yyyy-MM-dd) of the last VIP morning summary.</summary>
+    public string? LastDailyFor { get; set; }
 
     public bool IsVip(DateTime nowUtc) => Unlimited || VipUntilUtc > nowUtc;
     public bool HasAccess(DateTime nowUtc) => !Blocked && (IsVip(nowUtc) || Credits > 0);
@@ -192,6 +203,23 @@ public sealed class SubscriberStore
             change(s);
             Save();
             return Clone(s);
+        }
+    }
+
+    /// <summary>Gives one signal back to each of these users (an untriggered signal). Returns the ones that got it.</summary>
+    public List<long> RefundCredits(IEnumerable<long> chatIds)
+    {
+        lock (_lock)
+        {
+            var done = new List<long>();
+            foreach (var id in chatIds.Distinct())
+                if (_data.Subscribers.FirstOrDefault(x => x.ChatId == id) is { } s)
+                {
+                    s.Credits++;
+                    done.Add(id);
+                }
+            if (done.Count > 0) Save();
+            return done;
         }
     }
 

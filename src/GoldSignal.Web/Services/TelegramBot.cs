@@ -23,6 +23,7 @@ public sealed class TelegramBot(
     BacktestService backtest,
     SubscriberBot subscribers,
     JournalAdmin journalAdmin,
+    MarketShadowService marketShadow,
     AutoTradeBot autoBot,
     ILogger<TelegramBot> log) : BackgroundService
 {
@@ -355,6 +356,8 @@ public sealed class TelegramBot(
             new[] { B("⛔ بلاک", "ask:/block"), B("✅ آزاد کردن", "ask:/unblock") },
             new[] { B("🏷 کدهای تخفیف", "cmd:/promo list"), B("➕ کد جدید", "ask:/promo add"), B("🗑 حذف کد", "ask:/promo del") },
             new[] { B("📢 پیام به همه", "ask:/broadcast"), B("↩️ برگرداندن Stars", "ask:/refund") },
+            new[] { B("🔁 برگشت سیگنال باز‌نشده", "cmd:/sales refund toggle"), B("📊 پیام برگشت مشتری", "cmd:/sales winback toggle") },
+            new[] { B("☀️ خلاصهٔ صبح VIP", "cmd:/sales daily toggle"), B("📣 کانال: خبر / کامل", "cmd:/sales teaser toggle") },
         },
     });
 
@@ -365,7 +368,7 @@ public sealed class TelegramBot(
             new[] { B("📊 نتیجهٔ واقعی", "cmd:/score"), B("🗓 گزارش هفته", "cmd:/week") },
             new[] { B("📤 فایل CSV همهٔ سیگنال‌ها", "cmd:/export") },
             new[] { B("💱 قیمت بروکر", "cmd:/offset"), B("💱 تنظیم با قیمت بروکر", "ask:/offset broker") },
-            new[] { B("🧪 اجرای بک‌تست", "cmd:/backtest run") },
+            new[] { B("🧪 اجرای بک‌تست", "cmd:/backtest run"), B("🌑 BTC و بازار سایه‌ای", "cmd:/markets") },
         },
     });
 
@@ -452,6 +455,7 @@ public sealed class TelegramBot(
             ("/risk", _) or (_, BtnRisk) => (RiskCommand(t), Keyboard),
             ("/offset", _) => (OffsetCommand(t), Keyboard),
             ("/score", _) => (reports.ScoreText(), Keyboard),
+            ("/markets", _) => (marketShadow.Text(), Keyboard),
             ("/week", _) => (reports.WeeklyReport(DateTime.UtcNow), Keyboard),
             ("/close", _) => CloseCommand(t),
             (_, BtnClose) => CloseCommand("/close"),

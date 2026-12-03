@@ -15,6 +15,8 @@ public sealed class AppOptions
     /// Twelve Data requests a day (free plan: 800). Empty = gold only.
     /// </summary>
     public List<string> ExtraSymbols { get; set; } = [];
+    /// <summary>Markets that are only recorded (shadow), never sent: about 96 more price requests a day each. [] = off.</summary>
+    public List<string> ShadowSymbols { get; set; } = ["BTC/USD"];
     public string TelegramBotToken { get; set; } = "";
     public string TelegramChatId { get; set; } = "";
     /// <summary>

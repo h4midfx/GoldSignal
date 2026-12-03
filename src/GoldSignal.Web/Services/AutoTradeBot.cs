@@ -42,6 +42,13 @@ public sealed class AutoTradeBot(
 
         switch (p.Stage)
         {
+            case "token" when trader.IsAdmin(chatId):
+                await tg.CallAsync("deleteMessage", new { chat_id = chatId, message_id = messageId }, ct); // the token is a secret
+                var error = await api.SaveTokenAsync(text, ct);
+                await ShowPanelAsync(chatId, ct, error is null
+                    ? "✅ توکن MetaApi درست است و ذخیره شد (پیام شما پاک شد). حالا «🔗 اتصال حساب MT5» را بزنید."
+                    : $"❌ توکن قبول نشد ({error}). در metaapi.cloud → API tokens یک توکن بسازید و دوباره «🔑 توکن MetaApi» را بزنید.");
+                return true;
             case "login":
                 if (!text.All(char.IsDigit) || text.Length is < 3 or > 20)
                 {
@@ -101,6 +108,14 @@ public sealed class AutoTradeBot(
         var account = accounts.Get(chatId);
         switch (data[3..])
         {
+            case "token" when trader.IsAdmin(chatId):
+                await AskAsync(chatId, new Pending("token"),
+                    "🔑 <b>توکن MetaApi</b>\n۱) در metaapi.cloud ثبت‌نام کنید.\n۲) منوی API access token → یک توکن بسازید و کپی کنید.\n۳) همین‌جا بفرستید. پیام فوراً پاک می‌شود و توکن فقط در data/ روی کامپیوتر شما ذخیره می‌شود (نه در git).",
+                    "token", ct);
+                return "";
+            case "results" when account is not null:
+                await tg.SendToAsync(chatId, await ResultsTextAsync(account, lang, ct), ct);
+                return "";
             case "connect":
                 if (!api.IsConfigured) return L(lang, "ترید خودکار هنوز راه‌اندازی نشده", "Auto trading is not set up yet");
                 if (!trader.Allowed(chatId)) { await ShowPanelAsync(chatId, ct); return ""; }
@@ -149,6 +164,35 @@ public sealed class AutoTradeBot(
         }
     }
 
+    /// <summary>Money result of each auto-traded signal (last 30 days), from the account's closed deals.</summary>
+    private async Task<string> ResultsTextAsync(AutoAccount a, string lang, CancellationToken ct)
+    {
+        var profit = await api.ProfitByPositionAsync(a.MetaApiId, 30, ct);
+        var info = await api.AccountInfoAsync(a.MetaApiId, ct);
+        var cur = info?.Currency ?? a.Currency;
+        var sb = new StringBuilder(L(lang, "📊 <b>نتیجهٔ ترید خودکار (۳۰ روز)</b>\n", "📊 <b>Auto trade results (30 days)</b>\n"));
+        double total = 0;
+        var shown = 0;
+        foreach (var t in a.Trades.Where(t => t.Volume > 0 && t.TimeUtc > DateTime.UtcNow.AddDays(-30)).OrderByDescending(t => t.TimeUtc).Take(15))
+        {
+            var closed = t.OrderIds.Where(profit.ContainsKey).ToList();
+            var money = closed.Sum(id => profit[id]);
+            total += money;
+            shown++;
+            var state = closed.Count == 0 ? L(lang, "باز یا پر نشده", "open or not filled")
+                      : closed.Count < t.OrderIds.Count ? L(lang, $"{closed.Count}/{t.OrderIds.Count} بخش بسته", $"{closed.Count}/{t.OrderIds.Count} parts closed")
+                      : L(lang, "بسته", "closed");
+            sb.AppendLine($"#{t.SignalId} {Html(t.Symbol)} {t.Volume.ToString("0.##", CultureInfo.InvariantCulture)} {L(lang, "لات", "lots")}: " +
+                          $"<b>{money.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture)} {cur}</b> ({state})");
+        }
+        if (shown == 0) return L(lang, "📊 در ۳۰ روز گذشته معامله‌ای باز نشده.", "📊 No trades in the last 30 days.");
+        sb.AppendLine(L(lang, $"\nجمع بسته‌شده‌ها: <b>{total.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture)} {cur}</b>",
+                              $"\nTotal of closed parts: <b>{total.ToString("+0.00;-0.00;0.00", CultureInfo.InvariantCulture)} {cur}</b>"));
+        if (info is not null)
+            sb.Append(L(lang, $"موجودی: {info.Balance:0.00} | اکوئیتی: {info.Equity:0.00} {cur}", $"Balance: {info.Balance:0.00} | Equity: {info.Equity:0.00} {cur}"));
+        return sb.ToString();
+    }
+
     /// <summary>The panel: connection, balance, on/off and settings, as buttons.</summary>
     public async Task ShowPanelAsync(long chatId, CancellationToken ct, string? note = null)
     {
@@ -161,8 +205,9 @@ public sealed class AutoTradeBot(
 
         if (!api.IsConfigured)
         {
-            sb.AppendLine(L(lang, "هنوز راه‌اندازی نشده" + (trader.IsAdmin(chatId) ? ": توکن MetaApi را در appsettings.Local.json بگذارید (MetaApiToken)." : "."),
-                                  "Not set up yet" + (trader.IsAdmin(chatId) ? ": put your MetaApi token in appsettings.Local.json (MetaApiToken)." : ".")));
+            sb.AppendLine(L(lang, "هنوز راه‌اندازی نشده" + (trader.IsAdmin(chatId) ? ": اول توکن MetaApi لازم است. دکمهٔ «🔑 توکن MetaApi» را بزنید." : "."),
+                                  "Not set up yet" + (trader.IsAdmin(chatId) ? ": a MetaApi token is needed first. Tap «🔑 MetaApi token»." : ".")));
+            if (trader.IsAdmin(chatId)) rows.Add([Btn("🔑 توکن MetaApi", "🔑 MetaApi token", "at:token")]);
         }
         else if (a is null)
         {
@@ -194,6 +239,7 @@ public sealed class AutoTradeBot(
             {
                 rows.Add([a.Enabled ? Btn("⏸ خاموش کن", "⏸ Turn off", "at:off") : Btn("▶️ روشن کن", "▶️ Turn on", "at:on"), Btn("⚖️ ریسک", "⚖️ Risk", "at:risk")]);
                 rows.Add([Btn("🟡 نماد طلا", "🟡 Gold symbol", "at:gsym"), Btn("⚪ نماد نقره", "⚪ Silver symbol", "at:ssym")]);
+                if (a.Trades.Count > 0) rows.Add([Btn("📊 نتیجهٔ معامله‌ها", "📊 Trade results", "at:results")]);
                 if (a.IsReal && !a.RealConfirmed) rows.Add([Btn("⚠️ اجازه برای حساب واقعی", "⚠️ Allow real account", "at:real")]);
             }
             else if (a.State == "error") rows.Add([Btn("🔗 اتصال دوباره", "🔗 Connect again", "at:connect")]);

@@ -25,7 +25,61 @@ public sealed class MetaApiClient(HttpClient http, IOptions<AppOptions> options,
     private static readonly HashSet<string> SuccessCodes =
         ["ERR_NO_ERROR", "TRADE_RETCODE_PLACED", "TRADE_RETCODE_DONE", "TRADE_RETCODE_DONE_PARTIAL", "TRADE_RETCODE_NO_CHANGES"];
 
-    public bool IsConfigured => !string.IsNullOrWhiteSpace(options.Value.MetaApiToken);
+    private string? _savedToken;
+    private bool _loaded;
+    private string TokenPath => Path.Combine(options.Value.DataFolder, "metaapi-token.txt");
+
+    /// <summary>The token from appsettings.Local.json, else the one the admin pasted in Telegram (data/metaapi-token.txt).</summary>
+    private string Token
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(options.Value.MetaApiToken)) return options.Value.MetaApiToken.Trim();
+            if (!_loaded)
+            {
+                try { _savedToken = File.Exists(TokenPath) ? File.ReadAllText(TokenPath).Trim() : null; } catch (IOException) { }
+                _loaded = true;
+            }
+            return _savedToken ?? "";
+        }
+    }
+
+    public bool IsConfigured => Token.Length > 0;
+
+    /// <summary>Checks a pasted token with MetaApi and saves it in the data folder (never in git). Returns null or an error.</summary>
+    public async Task<string?> SaveTokenAsync(string token, CancellationToken ct)
+    {
+        token = token.Trim();
+        if (token.Length < 20 || token.Any(char.IsWhiteSpace)) return "FORMAT";
+        try
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, Provisioning + "?limit=1");
+            req.Headers.Add("auth-token", token);
+            using var res = await http.SendAsync(req, ct);
+            if (res.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) return "E_AUTH_TOKEN";
+            if (!res.IsSuccessStatusCode) return ((int)res.StatusCode).ToString(CultureInfo.InvariantCulture);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested) { return "NETWORK"; }
+        Directory.CreateDirectory(options.Value.DataFolder);
+        await File.WriteAllTextAsync(TokenPath, token, ct);
+        _savedToken = token;
+        _loaded = true;
+        log.LogInformation("MetaApi token saved from Telegram");
+        return null;
+    }
+
+    /// <summary>Closed-trade profit per position (profit + swap + commission) for the last days; positionId → money.</summary>
+    public async Task<Dictionary<string, double>> ProfitByPositionAsync(string id, int days, CancellationToken ct)
+    {
+        var result = new Dictionary<string, double>();
+        var to = DateTime.UtcNow.AddMinutes(5).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+        var from = DateTime.UtcNow.AddDays(-days).ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+        if (await GetNodeAsync($"{Client}{id}/history-deals/time/{from}/{to}", ct) is JsonArray a)
+            foreach (var d in a.OfType<JsonObject>())
+                if (Str(d, "positionId") is { Length: > 0 } pos)
+                    result[pos] = result.GetValueOrDefault(pos) + Num(d, "profit") + Num(d, "swap") + Num(d, "commission");
+        return result;
+    }
     private string Client => options.Value.MetaApiClientUrl.TrimEnd('/') + "/users/current/accounts/";
 
     /// <summary>
@@ -138,7 +192,7 @@ public sealed class MetaApiClient(HttpClient http, IOptions<AppOptions> options,
     private HttpRequestMessage Request(HttpMethod method, string url, string? json = null)
     {
         var req = new HttpRequestMessage(method, url);
-        req.Headers.Add("auth-token", options.Value.MetaApiToken);
+        req.Headers.Add("auth-token", Token);
         if (json is not null) req.Content = new StringContent(json, Encoding.UTF8, "application/json");
         return req;
     }

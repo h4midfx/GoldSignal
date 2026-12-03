@@ -20,6 +20,7 @@ public sealed class SubscriberBot(
     TelegramNotifier tg,
     ReportService reports,
     BotSettings settings,
+    MarketState market,
     AutoTradeBot autoBot,
     IOptions<AppOptions> options,
     ILogger<SubscriberBot> log)
@@ -435,6 +436,104 @@ public sealed class SubscriberBot(
         }
     }
 
+    private static bool Switch(string word, bool current) => word.ToLowerInvariant() switch
+    {
+        "on" => true,
+        "off" => false,
+        _ => !current, // "toggle" (the buttons)
+    };
+
+    private static string OnOff(bool on) => on ? "روشن ✅" : "خاموش ⛔";
+
+    /// <summary>
+    /// Win-back: 3 days after a user's balance reached 0, tell them once what the bot's signals did since then.
+    /// Sent only when there were at least 2 finished signals and the total is positive (no hard selling on losses).
+    /// </summary>
+    public static string? WinBackText(Subscriber u, IEnumerable<Signal> all, DateTime nowUtc)
+    {
+        if (u.OutOfCreditsUtc is not { } since || u.WinBackSentFor == since || u.Credits > 0 || u.IsVip(nowUtc)) return null;
+        if (nowUtc - since < TimeSpan.FromDays(3)) return null;
+        var done = all.Where(s => !s.IsDemo && s.CreatedUtc > since && s.Status == SignalStatus.Closed && s.ResultR is not null).ToList();
+        var total = done.Sum(s => s.ResultR!.Value);
+        if (done.Count < 2 || total <= 0) return null;
+        var wins = done.Count(s => s.ResultR > 0.05);
+        var losses = done.Count(s => s.ResultR < -0.05);
+        var r = total.ToString("+0.#", CultureInfo.InvariantCulture);
+        return L(u.Lang,
+            $"📊 <b>از وقتی سیگنال‌های شما تمام شد</b>\nربات {done.Count} سیگنال داد: {wins} برد، {losses} باخت، جمعاً <b>{r}R</b>.\n(با ریسک ۱٪ یعنی حدود {total:0.#}٪ روی حساب.)\n\n💎 برای سیگنال‌های بعدی، دکمهٔ «💎 خرید سیگنال» را بزنید.",
+            $"📊 <b>Since your signals ran out</b>\nthe bot sent {done.Count} signals: {wins} wins, {losses} losses, <b>{r}R</b> in total.\n(At 1% risk that is about {total:0.#}% on the account.)\n\n💎 For the next signals, tap «💎 Buy signals».");
+    }
+
+    /// <summary>The VIP morning summary: price, trend, today's big USD news, open signal and the bot's last 7 days.</summary>
+    public string VipDailyText(string lang, IReadOnlyList<NewsEvent> events, DateTime nowUtc)
+    {
+        var sb = new StringBuilder(L(lang, "☀️ <b>خلاصهٔ صبح طلا (VIP)</b>\n", "☀️ <b>Gold morning summary (VIP)</b>\n"));
+        if (market.Candles.Count > 0)
+            sb.AppendLine(L(lang, "قیمت: ", "Price: ") + $"<code>{market.Candles[^1].Close.ToString("F2", CultureInfo.InvariantCulture)}</code>");
+        if (market.Result is { } r)
+            sb.AppendLine($"H4: {Trend(r.H4Trend, lang)} | H1: {Trend(r.H1Trend, lang)}");
+        var localDay = settings.ToLocal(nowUtc).Date;
+        var news = events.Where(e => NewsFilter.IsHighImpactUsd(e) && settings.ToLocal(e.TimeUtc).Date == localDay).ToList();
+        sb.AppendLine();
+        if (news.Count == 0) sb.AppendLine(L(lang, "📰 امروز خبر مهم دالر نیست.", "📰 No big USD news today."));
+        else
+        {
+            sb.AppendLine(L(lang, "📰 <b>خبرهای مهم امروز</b> (نزدیک خبر سیگنال داده نمی‌شود):", "📰 <b>Big news today</b> (no signals near the news):"));
+            foreach (var e in news) sb.AppendLine($"• {settings.Time(e.TimeUtc)} — {Html(e.Title)}");
+        }
+        if (signals.GetOpen().FirstOrDefault(s => !s.IsDemo) is { } open)
+            sb.AppendLine(L(lang, $"\n📈 سیگنال باز: #{open.Id} {Market(open)} — {StatusText(open, "fa")}", $"\n📈 Open signal: #{open.Id} {Market(open)} — {StatusText(open, "en")}"));
+        var week = signals.GetRecent(50).Where(s => !s.IsDemo && s.Status == SignalStatus.Closed && s.ClosedUtc > nowUtc.AddDays(-7) && s.ResultR is not null).ToList();
+        if (week.Count > 0)
+            sb.AppendLine(L(lang, $"🗓 ۷ روز گذشته: {week.Count} سیگنال، جمعاً {week.Sum(s => s.ResultR!.Value).ToString("+0.#;-0.#;0", CultureInfo.InvariantCulture)}R",
+                                  $"🗓 Last 7 days: {week.Count} signals, {week.Sum(s => s.ResultR!.Value).ToString("+0.#;-0.#;0", CultureInfo.InvariantCulture)}R in total"));
+        sb.Append(L(lang, "\n⏰ ساعات اصلی سیگنال: سشن لندن و نیویورک. موفق باشید!", "\n⏰ Main signal hours: the London and New York sessions. Good luck!"));
+        return sb.ToString();
+    }
+
+    private static string Trend(Direction? d, string lang) => d switch
+    {
+        Direction.Bullish => L(lang, "صعودی ▲", "up ▲"),
+        Direction.Bearish => L(lang, "نزولی ▼", "down ▼"),
+        _ => L(lang, "خنثی", "flat"),
+    };
+
+    /// <summary>Win-back messages and, on weekday mornings (08:00 bot time or later), the VIP summary. Each at most once.</summary>
+    public async Task SendDailyMessagesAsync(DateTime nowUtc, IReadOnlyList<NewsEvent> events, CancellationToken ct)
+    {
+        var sales = subs.Sales;
+        if (!sales.Enabled) return;
+        var users = subs.All().Where(u => u.ChatId != AdminId && !u.Blocked && !u.Gone).ToList();
+        if (sales.WinBack)
+        {
+            List<Signal>? all = null;
+            foreach (var u in users.Where(u => u.OutOfCreditsUtc is not null && u.WinBackSentFor != u.OutOfCreditsUtc))
+            {
+                all ??= signals.GetAll();
+                var text = WinBackText(u, all, nowUtc);
+                if (text is null)
+                {
+                    if (nowUtc - u.OutOfCreditsUtc > TimeSpan.FromDays(3)) subs.Change(u.ChatId, s => s.WinBackSentFor = s.OutOfCreditsUtc); // checked once, nothing good to show
+                    continue;
+                }
+                subs.Change(u.ChatId, s => s.WinBackSentFor = s.OutOfCreditsUtc);
+                await tg.SendToAsync(u.ChatId, text, ct, Kb(u.Lang));
+                await Task.Delay(50, ct);
+            }
+        }
+        var local = settings.ToLocal(nowUtc);
+        if (!sales.VipDaily || local.Hour < 8 || local.Hour >= 12 || local.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday || market.Result is null) return;
+        var today = local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var texts = new Dictionary<string, string>();
+        foreach (var u in users.Where(u => u.IsVip(nowUtc) && u.LastDailyFor != today))
+        {
+            subs.Change(u.ChatId, s => s.LastDailyFor = today);
+            if (!texts.TryGetValue(u.Lang, out var text)) texts[u.Lang] = text = VipDailyText(u.Lang, events, nowUtc);
+            await tg.SendToAsync(u.ChatId, text, ct, Kb(u.Lang));
+            await Task.Delay(50, ct);
+        }
+    }
+
     // ---------------------------------------------------------------- shop
 
     private async Task SendShopAsync(long chatId, CancellationToken ct)
@@ -671,7 +770,12 @@ public sealed class SubscriberBot(
                 continue;
             }
             // Take the signal first, give it back if Telegram cannot deliver.
-            var after = subs.Change(user.ChatId, s => { if (!free) s.Credits--; s.SignalsReceived++; })!;
+            var after = subs.Change(user.ChatId, s =>
+            {
+                if (!free) s.Credits--;
+                if (!free && s.Credits == 0) s.OutOfCreditsUtc = now; // for the win-back message
+                s.SignalsReceived++;
+            })!;
             if (png.Length > 0) await tg.SendPhotoToChatAsync(user.ChatId, png, $"{Market(signal)} {(signal.Side == Side.Buy ? "BUY" : "SELL")} #{signal.Id}", ct);
             var note = free ? "" : after.Credits switch
             {
@@ -683,6 +787,7 @@ public sealed class SubscriberBot(
             if (await tg.SendToAsync(user.ChatId, NewSignal(signal, lang, lots, risk, expires) + note, ct, Kb(lang)))
             {
                 sent.Add(user.ChatId);
+                if (!free) signal.PaidBy.Add(user.ChatId); // given back if the limit order never fills
             }
             else
             {
@@ -694,16 +799,32 @@ public sealed class SubscriberBot(
         return sent;
     }
 
-    /// <summary>TP/SL/cancel updates (with what to do now) go to everyone who received the signal, in their language.</summary>
-    public async Task BroadcastUpdateAsync(Signal signal, SignalStatus oldStatus, int oldTpHit, CancellationToken ct)
+    /// <summary>
+    /// TP/SL/cancel updates (with what to do now) go to everyone who received the signal, in their language.
+    /// When a limit signal expires or is cancelled before it fills, the users who paid for it get the signal back.
+    /// Returns true when the signal changed (refund recorded) and must be saved.
+    /// </summary>
+    public async Task<bool> BroadcastUpdateAsync(Signal signal, SignalStatus oldStatus, int oldTpHit, CancellationToken ct)
     {
+        HashSet<long> refunded = [];
+        if (signal.RefundDue && subs.Sales.RefundUntriggered)
+        {
+            refunded = [.. subs.RefundCredits(signal.PaidBy)];
+            signal.CreditsRefunded = true;
+            log.LogInformation("Signal #{Id} never filled: {Count} paid signals given back", signal.Id, refunded.Count);
+        }
         foreach (var chatId in signal.SentTo.Distinct())
         {
             var lang = Lang(chatId);
             if (Change(oldStatus, oldTpHit, signal, lang) is not { } text) continue;
-            await tg.SendToAsync(chatId, Update(signal, text, lang), ct);
+            var note = refunded.Contains(chatId)
+                ? L(lang, $"\n\n🎁 این سیگنال باز نشد، پس <b>۱ سیگنال به حساب شما برگشت</b> (حالا {subs.Get(chatId)?.Credits} سیگنال دارید).",
+                          $"\n\n🎁 This signal never opened, so <b>1 signal was given back</b> to you (you now have {subs.Get(chatId)?.Credits}).")
+                : "";
+            await tg.SendToAsync(chatId, Update(signal, text, lang) + note, ct);
             await Task.Delay(50, ct);
         }
+        return signal.CreditsRefunded && refunded.Count > 0;
     }
 
     /// <summary>High-impact news is coming: warn everyone who holds one of the open signals.</summary>
@@ -899,7 +1020,10 @@ public sealed class SubscriberBot(
                 case "wallet": s.CryptoWallet = rest.Trim(); break;
                 case "network": s.CryptoNetwork = rest.Trim(); break;
                 case "support": s.SupportContact = rest.Trim(); break;
-                case "teaser" when parts.Length == 3: s.ChannelTeaser = parts[2] == "on"; break;
+                case "teaser" when parts.Length == 3: s.ChannelTeaser = Switch(parts[2], s.ChannelTeaser); break;
+                case "refund" when parts.Length == 3: s.RefundUntriggered = Switch(parts[2], s.RefundUntriggered); break;
+                case "winback" when parts.Length == 3: s.WinBack = Switch(parts[2], s.WinBack); break;
+                case "daily" when parts.Length == 3: s.VipDaily = Switch(parts[2], s.VipDaily); break;
                 case "referral" when parts.Length == 3 && int.TryParse(parts[2], out var bonus): s.ReferralBonus = bonus; break;
                 case "delpack" when parts.Length == 3: s.Packages.RemoveAll(p => p.Id == parts[2]); break;
                 case "pack" when parts.Length >= 6:
@@ -931,6 +1055,9 @@ public sealed class SubscriberBot(
         sb.AppendLine($"پشتیبانی: {Html(s.SupportContact.Length > 0 ? s.SupportContact : "—")} (<code>/sales support @name</code>)");
         sb.AppendLine($"جایزهٔ دعوت: <b>{s.ReferralBonus}</b> سیگنال برای هر دوستی که خرید کند (<code>/sales referral 3</code>)");
         sb.AppendLine($"کانال عمومی: <b>{(s.ChannelTeaser ? "فقط خبر سیگنال + نتیجه" : "سیگنال کامل")}</b> (<code>/sales teaser on</code> · <code>off</code>)");
+        sb.AppendLine($"برگشت سیگنال وقتی لیمیت باز نشد: <b>{OnOff(s.RefundUntriggered)}</b>");
+        sb.AppendLine($"پیام «از وقتی سیگنال‌هایت تمام شد ربات چه کرد»: <b>{OnOff(s.WinBack)}</b>");
+        sb.AppendLine($"خلاصهٔ صبح برای VIP: <b>{OnOff(s.VipDaily)}</b>");
         sb.AppendLine("\n<b>بسته‌ها:</b>");
         foreach (var p in s.Packages)
             sb.AppendLine($"• <code>{Html(p.Id)}</code> {Html(p.Title)}: {PackageWhat(p)} — ⭐{p.Stars} · {p.CryptoUsd.ToString("0.##", CultureInfo.InvariantCulture)} USDT");
