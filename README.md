@@ -164,3 +164,8 @@ killzone), side, score, order type and weekday, and how your own closes compare 
   fifth number = days the code is valid). Users type `/promo GOLD5`. Each user can use a code once. `/promo list`, `/promo del GOLD5`.
 * **VIP reminders:** users get a message 3 days before their VIP ends, and again when it has ended.
 * **Public history:** `/history` shows every real signal with its result, losses included, so buyers can judge the bot honestly.
+
+## Step 11 features (English and personal lot size)
+- **English for subscribers**: `/lang` (or the 🌐 button) switches a user between Dari and English. New users whose Telegram app is not in Dari/Farsi/Pashto start in English. Signals, TP/SL updates, the shop, payments, history, invites and reminders are all in the user's language. The command menu is in English for English Telegram apps.
+- **Personal lot size**: `/lot 5000 1` = a $5000 account with 1% risk per trade. Every signal then shows that user's own lot size and money at risk (gold: 100 oz per lot, silver: 5000 oz). `/lot off` turns it off.
+- **News warning for open trades**: before high-impact USD news, everyone who holds an open (filled) signal gets a warning to check their stop loss.

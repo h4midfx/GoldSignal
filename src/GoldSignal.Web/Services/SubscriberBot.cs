@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using GoldSignal.Core;
 using Microsoft.Extensions.Options;
+using static GoldSignal.Web.Services.SignalTexts;
 
 namespace GoldSignal.Web.Services;
 
@@ -11,6 +12,7 @@ namespace GoldSignal.Web.Services;
 /// The public side of the bot: anyone can /start it, gets some free test signals, and can buy more with
 /// Telegram Stars or USDT. The admin (TelegramChatId) sets the prices, gives free access, approves crypto
 /// payments and can refund Stars. Signals and their TP/SL updates go to every user who has access.
+/// Users choose Dari or English (/lang) and can set their account size for a personal lot size (/lot).
 /// </summary>
 public sealed class SubscriberBot(
     SubscriberStore subs,
@@ -21,30 +23,37 @@ public sealed class SubscriberBot(
     IOptions<AppOptions> options,
     ILogger<SubscriberBot> log)
 {
-    private const string BtnBuy = "💎 خرید سیگنال";
-    private const string BtnMe = "👤 حساب من";
-    private const string BtnLast = "📈 آخرین سیگنال";
-    private const string BtnRecord = "📊 نتیجهٔ واقعی ربات";
-    private const string BtnHelp = "❓ راهنما";
-    private const string BtnInvite = "🎁 دعوت دوستان";
-    private const string BtnHistory = "📜 تاریخچهٔ سیگنال‌ها";
+    // Reply-keyboard buttons, in both languages (a tap sends the button text).
+    private static readonly string[] BtnBuy = ["💎 خرید سیگنال", "💎 Buy signals"];
+    private static readonly string[] BtnMe = ["👤 حساب من", "👤 My account"];
+    private static readonly string[] BtnLast = ["📈 آخرین سیگنال", "📈 Last signal"];
+    private static readonly string[] BtnRecord = ["📊 نتیجهٔ واقعی ربات", "📊 Real results"];
+    private static readonly string[] BtnHelp = ["❓ راهنما", "❓ Help"];
+    private static readonly string[] BtnInvite = ["🎁 دعوت دوستان", "🎁 Invite friends"];
+    private static readonly string[] BtnHistory = ["📜 تاریخچهٔ سیگنال‌ها", "📜 Signal history"];
+    private static readonly string[] BtnLang = ["🌐 English", "🌐 دری"];
+    private static readonly string[] BtnLot = ["📦 حجم لات من", "📦 My lot size"];
 
-    private static readonly string Keyboard = JsonSerializer.Serialize(new
+    private static string Kb(string lang)
     {
-        keyboard = new[]
+        var i = lang == "en" ? 1 : 0;
+        return JsonSerializer.Serialize(new
         {
-            new[] { new { text = BtnBuy }, new { text = BtnMe } },
-            new[] { new { text = BtnLast }, new { text = BtnHistory } },
-            new[] { new { text = BtnInvite }, new { text = BtnRecord } },
-            new[] { new { text = BtnHelp } },
-        },
-        resize_keyboard = true,
-        is_persistent = true,
-    });
+            keyboard = new[]
+            {
+                new[] { new { text = BtnBuy[i] }, new { text = BtnMe[i] } },
+                new[] { new { text = BtnLast[i] }, new { text = BtnHistory[i] } },
+                new[] { new { text = BtnInvite[i] }, new { text = BtnRecord[i] } },
+                new[] { new { text = BtnLot[i] }, new { text = BtnLang[i] } },
+                new[] { new { text = BtnHelp[i] } },
+            },
+            resize_keyboard = true,
+            is_persistent = true,
+        });
+    }
 
-    private const string Disclaimer =
-        "⚠️ سیگنال‌ها مشورهٔ مالی نیستند. معامله با طلا ریسک بالا دارد و ممکن است پول از دست بدهید. " +
-        "نتیجهٔ گذشته تضمین آینده نیست. اول روی حساب دمو امتحان کنید.";
+    private string Kb(long chatId) => Kb(Lang(chatId));
+    private string Lang(long chatId) => subs.Get(chatId)?.Lang ?? "fa";
 
     // Crypto: the payment whose transaction ID the user's next message gives.
     private readonly Dictionary<long, string> _awaitingTx = [];
@@ -63,6 +72,8 @@ public sealed class SubscriberBot(
         var from = msg.TryGetProperty("from", out var f) ? f : chat;
         var name = string.Join(' ', new[] { Str(from, "first_name"), Str(from, "last_name") }.Where(x => x.Length > 0));
         var (sub, isNew) = subs.Register(chatId, name, Str(from, "username") is { Length: > 0 } u ? u : null, DateTime.UtcNow);
+        if (isNew && Str(from, "language_code") is { Length: > 0 } code && !code.StartsWith("fa") && !code.StartsWith("ps"))
+            sub = subs.Change(chatId, s => s.Lang = "en") ?? sub; // Telegram app not in Dari/Pashto/Farsi: start in English
 
         if (msg.TryGetProperty("successful_payment", out var paid))
         {
@@ -86,86 +97,180 @@ public sealed class SubscriberBot(
         }
 
         var command = text.Split(' ', '@')[0].ToLowerInvariant();
-        var reply = (command, text) switch
+        bool Is(string[] button) => button.Contains(text);
+        string? reply;
+        if (command == "/start") reply = Welcome(sub, isNew);
+        else if (command == "/buy" || Is(BtnBuy)) reply = null;
+        else if (command == "/me" || Is(BtnMe)) reply = Me(sub);
+        else if (command == "/signal" || Is(BtnLast)) reply = LastSignal(sub);
+        else if (command == "/score" || Is(BtnRecord)) reply = Score(sub.Lang);
+        else if (command == "/paysupport") reply = PaySupport(sub.Lang);
+        else if (command == "/tx") reply = TxCommand(chatId, text, sub.Lang);
+        else if (command == "/invite" || Is(BtnInvite)) reply = await InviteAsync(sub, ct);
+        else if (command == "/history" || Is(BtnHistory)) reply = History(sub.Lang);
+        else if (command == "/promo") reply = Promo(chatId, text, sub.Lang);
+        else if (command == "/lot" || Is(BtnLot)) reply = LotCommand(chatId, text, sub);
+        else if (command == "/lang" || Is(BtnLang))
         {
-            ("/start", _) => Welcome(sub, isNew),
-            ("/buy", _) or (_, BtnBuy) => null,
-            ("/me", _) or (_, BtnMe) => Me(sub),
-            ("/signal", _) or (_, BtnLast) => LastSignal(chatId),
-            ("/score", _) or (_, BtnRecord) => reports.ScoreText() + "\n\n" + Disclaimer,
-            ("/paysupport", _) => PaySupport(),
-            ("/tx", _) => TxCommand(chatId, text),
-            ("/invite", _) or (_, BtnInvite) => await InviteAsync(sub, ct),
-            ("/history", _) or (_, BtnHistory) => History(),
-            ("/promo", _) => Promo(chatId, text),
-            _ => Help(),
-        };
+            sub = subs.Change(chatId, s => s.Lang = s.Lang == "en" ? "fa" : "en") ?? sub;
+            reply = L(sub.Lang, "✅ زبان: دری", "✅ Language: English") + "\n\n" + Help(sub.Lang);
+        }
+        else reply = Help(sub.Lang);
+
         if (reply is null) await SendShopAsync(chatId, ct);
-        else await tg.SendToAsync(chatId, reply, ct, Keyboard);
+        else await tg.SendToAsync(chatId, reply, ct, Kb(sub.Lang));
     }
 
     private string Welcome(Subscriber s, bool isNew)
     {
         var sales = subs.Sales;
-        var sb = new StringBuilder("🟡 <b>به ربات سیگنال طلا (XAUUSD) خوش آمدید</b>\n\n");
-        sb.AppendLine("ربات هر ۱۵ دقیقه بازار طلا را با روش SMC بررسی می‌کند و وقتی ستاپ خوب پیدا شود، سیگنال با ورود، حد ضرر و ۳ حد سود می‌فرستد. آپدیت‌های هر سیگنال (حد سود، حد ضرر) هم برایتان می‌آید.\n");
-        if (!sales.Enabled) sb.AppendLine("🎁 فعلاً همهٔ سیگنال‌ها رایگان است.");
-        else if (isNew && s.Credits > 0) sb.AppendLine($"🎁 <b>{s.Credits} سیگنال آزمایشی رایگان</b> برای شما فعال شد.");
+        var lang = s.Lang;
+        var sb = new StringBuilder(L(lang, "🟡 <b>به ربات سیگنال طلا (XAUUSD) خوش آمدید</b>\n\n", "🟡 <b>Welcome to the gold (XAUUSD) signal bot</b>\n\n"));
+        sb.AppendLine(L(lang,
+            "ربات هر ۱۵ دقیقه بازار را با روش SMC بررسی می‌کند و وقتی ستاپ خوب پیدا شود، سیگنال با ورود، حد ضرر و ۳ حد سود می‌فرستد. آپدیت‌های هر سیگنال (حد سود، حد ضرر) هم برایتان می‌آید.\n",
+            "The bot checks the market every 15 minutes with Smart Money Concepts. When it finds a good setup it sends a signal with entry, stop loss and 3 take-profits, and then every update (TP hit, SL…).\n"));
+        if (!sales.Enabled) sb.AppendLine(L(lang, "🎁 فعلاً همهٔ سیگنال‌ها رایگان است.", "🎁 All signals are free for now."));
+        else if (isNew && s.Credits > 0) sb.AppendLine(L(lang, $"🎁 <b>{s.Credits} سیگنال آزمایشی رایگان</b> برای شما فعال شد.", $"🎁 You got <b>{s.Credits} free test signals</b>."));
         else sb.AppendLine(AccessLine(s));
-        sb.AppendLine("\n💎 خرید سیگنال بیشتر: /buy\n📊 نتیجهٔ واقعی ربات تا امروز: /score\n📜 همهٔ سیگنال‌های قبلی: /history");
-        if (sales.ReferralBonus > 0) sb.AppendLine($"🎁 دوستان را دعوت کنید و برای هر خرید آن‌ها {sales.ReferralBonus} سیگنال رایگان بگیرید: /invite");
+        sb.AppendLine(L(lang,
+            "\n💎 خرید سیگنال بیشتر: /buy\n📊 نتیجهٔ واقعی ربات تا امروز: /score\n📜 همهٔ سیگنال‌های قبلی: /history\n📦 حجم لات مخصوص شما: /lot",
+            "\n💎 Buy more signals: /buy\n📊 The bot's real results: /score\n📜 Every past signal: /history\n📦 Your own lot size: /lot"));
+        if (sales.ReferralBonus > 0)
+            sb.AppendLine(L(lang, $"🎁 دوستان را دعوت کنید و برای هر خرید آن‌ها {sales.ReferralBonus} سیگنال رایگان بگیرید: /invite",
+                                  $"🎁 Invite friends and get {sales.ReferralBonus} free signals for each one who buys: /invite"));
+        sb.AppendLine(L(lang, "🌐 English: /lang", "🌐 دری: /lang"));
         sb.AppendLine();
-        sb.Append(Disclaimer);
+        sb.Append(Disclaimer(lang));
         return sb.ToString();
     }
 
-    private string Help() =>
+    private static string Help(string lang) => L(lang,
         "🤖 <b>راهنما</b>\n\n" +
         "💎 /buy — خرید سیگنال (Telegram Stars یا کریپتو)\n" +
         "👤 /me — سیگنال‌های باقی‌مانده و اشتراک شما\n" +
         "📈 /signal — آخرین سیگنالی که گرفتید\n" +
         "📊 /score — نتیجهٔ واقعی ربات\n" +
         "📜 /history — همهٔ سیگنال‌ها و نتیجه‌شان (برد و باخت)\n" +
+        "📦 /lot 5000 1 — حساب ۵۰۰۰ دالر، ریسک ۱٪ → حجم لات شما در هر سیگنال\n" +
         "🎁 /invite — دعوت دوستان و سیگنال رایگان\n" +
         "🏷 /promo کد — استفاده از کد تخفیف\n" +
+        "🌐 /lang — English\n" +
         "🆘 /paysupport — کمک برای پرداخت\n\n" +
-        "سیگنال‌ها خودکار برایتان فرستاده می‌شوند.\n\n" + Disclaimer;
+        "سیگنال‌ها خودکار برایتان فرستاده می‌شوند.\n\n" + Disclaimer("fa"),
+        "🤖 <b>Help</b>\n\n" +
+        "💎 /buy — buy signals (Telegram Stars or crypto)\n" +
+        "👤 /me — signals left and your subscription\n" +
+        "📈 /signal — the last signal you got\n" +
+        "📊 /score — the bot's real results\n" +
+        "📜 /history — every signal and its result (wins and losses)\n" +
+        "📦 /lot 5000 1 — $5000 account, 1% risk → your lot size on every signal\n" +
+        "🎁 /invite — invite friends, get free signals\n" +
+        "🏷 /promo CODE — use a promo code\n" +
+        "🌐 /lang — دری\n" +
+        "🆘 /paysupport — help with payments\n\n" +
+        "Signals are sent to you automatically.\n\n" + Disclaimer("en"));
 
     private string AccessLine(Subscriber s)
     {
         var now = DateTime.UtcNow;
-        if (s.Blocked) return "⛔ دسترسی شما بسته شده. برای سوال: /paysupport";
-        if (!subs.Sales.Enabled) return "🎁 فعلاً همهٔ سیگنال‌ها رایگان است.";
-        if (s.Unlimited) return "♾ دسترسی شما نامحدود است.";
-        if (s.VipUntilUtc > now) return $"👑 VIP تا {settings.Date(s.VipUntilUtc.Value)} (نامحدود)" + (s.Credits > 0 ? $"، بعد از آن {s.Credits} سیگنال" : "");
-        return s.Credits > 0 ? $"📦 سیگنال باقی‌مانده: <b>{s.Credits}</b>" : "📭 سیگنالی باقی نمانده. برای خرید: /buy";
+        var lang = s.Lang;
+        if (s.Blocked) return L(lang, "⛔ دسترسی شما بسته شده. برای سوال: /paysupport", "⛔ Your access is blocked. Questions: /paysupport");
+        if (!subs.Sales.Enabled) return L(lang, "🎁 فعلاً همهٔ سیگنال‌ها رایگان است.", "🎁 All signals are free for now.");
+        if (s.Unlimited) return L(lang, "♾ دسترسی شما نامحدود است.", "♾ You have unlimited access.");
+        if (s.VipUntilUtc > now)
+            return L(lang, $"👑 VIP تا {settings.Date(s.VipUntilUtc.Value)} (نامحدود)" + (s.Credits > 0 ? $"، بعد از آن {s.Credits} سیگنال" : ""),
+                           $"👑 VIP until {settings.Date(s.VipUntilUtc.Value)} (unlimited)" + (s.Credits > 0 ? $", then {s.Credits} signals" : ""));
+        return s.Credits > 0
+            ? L(lang, $"📦 سیگنال باقی‌مانده: <b>{s.Credits}</b>", $"📦 Signals left: <b>{s.Credits}</b>")
+            : L(lang, "📭 سیگنالی باقی نمانده. برای خرید: /buy", "📭 No signals left. Buy more: /buy");
     }
 
-    private string Me(Subscriber s) =>
-        $"👤 <b>حساب شما</b>\n{AccessLine(s)}\n📈 سیگنال‌های گرفته‌شده: {s.SignalsReceived}\n🗓 عضو از: {settings.Date(s.JoinedUtc)}";
+    private string Me(Subscriber s) => L(s.Lang,
+        $"👤 <b>حساب شما</b>\n{AccessLine(s)}\n📈 سیگنال‌های گرفته‌شده: {s.SignalsReceived}\n🗓 عضو از: {settings.Date(s.JoinedUtc)}\n{LotLine(s)}",
+        $"👤 <b>Your account</b>\n{AccessLine(s)}\n📈 Signals received: {s.SignalsReceived}\n🗓 Member since: {settings.Date(s.JoinedUtc)}\n{LotLine(s)}");
 
-    private string LastSignal(long chatId)
+    private static string LotLine(Subscriber s) => s.AccountSize is { } size
+        ? L(s.Lang, $"📦 حساب {size:0}$، ریسک {s.RiskPercent.ToString("0.##", CultureInfo.InvariantCulture)}٪ در هر معامله",
+                    $"📦 Account ${size:0}, risk {s.RiskPercent.ToString("0.##", CultureInfo.InvariantCulture)}% per trade")
+        : L(s.Lang, "📦 حجم لات شخصی خاموش است: /lot", "📦 Personal lot size is off: /lot");
+
+    /// <summary>Ounces in one lot: 100 for gold, 5000 for silver (standard at most brokers).</summary>
+    public static double ContractSize(Signal s) => s.Symbol.StartsWith("XAG", StringComparison.OrdinalIgnoreCase) ? 5000 : 100;
+
+    /// <summary>The user's own lot size and money at risk for a signal, or nulls when no account size is set.</summary>
+    public static (double? Lots, double? Risk) PersonalLots(Subscriber s, Signal signal)
     {
-        var last = signals.GetRecent(20).FirstOrDefault(s => s.SentTo.Contains(chatId));
-        if (last is null) return "📭 هنوز سیگنالی برای شما فرستاده نشده. سیگنال‌ها خودکار می‌آیند.";
-        return tg.PublicSignalText(last) + $"\n📌 وضعیت: {StatusDari(last)}";
+        if (s.AccountSize is not { } size || size <= 0) return (null, null);
+        var risk = Math.Round(size * s.RiskPercent / 100, 2);
+        return (RiskRules.Lots(risk, signal.Entry, signal.StopLoss, ContractSize(signal)), risk);
     }
 
-    private static string StatusDari(Signal s) => s.Status switch
+    /// <summary>/lot → shows the setting; /lot 5000 → account size; /lot 5000 0.5 → and risk %; /lot off.</summary>
+    private string LotCommand(long chatId, string text, Subscriber s)
     {
-        SignalStatus.Pending => "سفارش لیمیت هنوز پر نشده",
-        SignalStatus.Active => s.TpHit > 0 ? $"باز — TP{s.TpHit} خورده" : "باز",
-        SignalStatus.Closed => $"بسته شد ({(s.ResultR ?? 0).ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R)",
-        SignalStatus.Expired => "منقضی شد",
-        _ => "لغو شد",
+        var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var lang = s.Lang;
+        if (parts.Length >= 2 && parts[1].Equals("off", StringComparison.OrdinalIgnoreCase))
+        {
+            subs.Change(chatId, x => x.AccountSize = null);
+            return L(lang, "✅ حجم لات شخصی خاموش شد.", "✅ Personal lot size is off.");
+        }
+        if (parts.Length >= 2 && TelegramBot.TryPrice(parts[1].TrimStart('$'), out var size) && size is >= 10 and <= 100_000_000)
+        {
+            var risk = s.RiskPercent;
+            if (parts.Length >= 3 && TelegramBot.TryPrice(parts[2].TrimEnd('%', '٪'), out var r))
+            {
+                if (r is <= 0 or > 10) return L(lang, "❌ ریسک باید بین ۰٫۱ و ۱۰ درصد باشد (معمولاً ۰٫۵ تا ۱).", "❌ Risk must be between 0.1 and 10% (usually 0.5–1).");
+                risk = r;
+            }
+            var after = subs.Change(chatId, x => { x.AccountSize = size; x.RiskPercent = risk; })!;
+            return L(lang, "✅ ذخیره شد. از سیگنال بعدی، حجم لات مخصوص شما نوشته می‌شود.\n", "✅ Saved. From the next signal on, your own lot size is shown.\n") + LotLine(after);
+        }
+        return LotLine(s) + "\n\n" + L(lang,
+            "اندازهٔ حساب و ریسک هر معامله را بنویسید، مثلاً:\n<code>/lot 5000 1</code> (حساب ۵۰۰۰ دالر، ریسک ۱٪)\nخاموش: <code>/lot off</code>",
+            "Send your account size and risk per trade, for example:\n<code>/lot 5000 1</code> ($5000 account, 1% risk)\nTurn off: <code>/lot off</code>");
+    }
+
+    private string LastSignal(Subscriber sub)
+    {
+        var last = signals.GetRecent(20).FirstOrDefault(s => s.SentTo.Contains(sub.ChatId));
+        if (last is null) return L(sub.Lang, "📭 هنوز سیگنالی برای شما فرستاده نشده. سیگنال‌ها خودکار می‌آیند.", "📭 No signal was sent to you yet. Signals arrive automatically.");
+        var (lots, risk) = PersonalLots(sub, last);
+        return NewSignal(last, sub.Lang, lots, risk) + L(sub.Lang, $"\n\n📌 وضعیت: {StatusText(last, "fa")}", $"\n\n📌 Status: {StatusText(last, "en")}");
+    }
+
+    private static string StatusText(Signal s, string lang) => s.Status switch
+    {
+        SignalStatus.Pending => L(lang, "سفارش لیمیت هنوز پر نشده", "limit order not filled yet"),
+        SignalStatus.Active => s.TpHit > 0 ? L(lang, $"باز — TP{s.TpHit} خورده", $"open — TP{s.TpHit} hit") : L(lang, "باز", "open"),
+        SignalStatus.Closed => L(lang, "بسته شد", "closed") + $" ({(s.ResultR ?? 0).ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R)",
+        SignalStatus.Expired => L(lang, "منقضی شد", "expired"),
+        _ => L(lang, "لغو شد", "cancelled"),
     };
 
-    private string PaySupport()
+    private string Score(string lang)
+    {
+        if (lang != "en") return reports.ScoreText() + "\n\n" + Disclaimer("fa");
+        var s = reports.Score();
+        var sb = new StringBuilder($"📊 <b>Real results since {settings.Date(s.SinceUtc)}</b> (current settings)\n");
+        sb.AppendLine($"Trades: {s.Trades} | ✅ wins: {s.Wins} | ❌ losses: {s.Losses}");
+        sb.AppendLine($"🎯 Win rate: {s.WinRate.ToString("0.#", CultureInfo.InvariantCulture)}%" +
+                      (s.BacktestWinRate is { } bw ? $" (backtest: {bw.ToString("0.#", CultureInfo.InvariantCulture)}%)" : ""));
+        sb.AppendLine($"💵 Total: {s.TotalR.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R | average: {s.AverageR.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R" +
+                      (s.BacktestAverageR is { } ba ? $" (backtest: {ba.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R)" : ""));
+        sb.AppendLine(s.Trades < 20 ? "⏳ Not enough trades yet to judge; about 20 are needed." : s.AverageR > 0 ? "✅ Positive so far." : "⚠️ Negative so far.");
+        sb.Append("\n" + Disclaimer("en"));
+        return sb.ToString();
+    }
+
+    private string PaySupport(string lang)
     {
         var c = subs.Sales.SupportContact;
-        return "🆘 <b>کمک برای پرداخت</b>\n" +
-               (c.Length > 0 ? $"برای هر سوال یا بازپرداخت به {Html(c)} پیام بدهید." : "برای هر سوال یا بازپرداخت همین‌جا بنویسید؛ مدیر جواب می‌دهد.") +
-               "\nپرداخت با Stars در صورت مشکل قابل بازپرداخت است.";
+        return L(lang,
+            "🆘 <b>کمک برای پرداخت</b>\n" + (c.Length > 0 ? $"برای هر سوال یا بازپرداخت به {Html(c)} پیام بدهید." : "برای هر سوال یا بازپرداخت همین‌جا بنویسید؛ مدیر جواب می‌دهد.") +
+            "\nپرداخت با Stars در صورت مشکل قابل بازپرداخت است.",
+            "🆘 <b>Help with payments</b>\n" + (c.Length > 0 ? $"For any question or a refund, message {Html(c)}." : "For any question or a refund, write here; the admin will answer.") +
+            "\nStars payments can be refunded if there is a problem.");
     }
 
     // ---------------------------------------------------------------- growth: invites, promo codes, history, reminders
@@ -192,8 +297,9 @@ public sealed class SubscriberBot(
         if (subs.Change(inviterId, s => s.Referrals++) is not { } inviter) return null;
         subs.Change(chatId, s => s.ReferredBy = inviterId);
         var bonus = subs.Sales.ReferralBonus;
-        await tg.SendToAsync(inviterId, $"🎉 {Html(sub.Display)} با لینک شما عضو شد." +
-                                        (bonus > 0 ? $" وقتی اولین خریدش را انجام دهد، {bonus} سیگنال رایگان می‌گیرید." : ""), ct, Keyboard);
+        await tg.SendToAsync(inviterId, L(inviter.Lang,
+            $"🎉 {Html(sub.Display)} با لینک شما عضو شد." + (bonus > 0 ? $" وقتی اولین خریدش را انجام دهد، {bonus} سیگنال رایگان می‌گیرید." : ""),
+            $"🎉 {Html(sub.Display)} joined with your link." + (bonus > 0 ? $" When they make their first purchase, you get {bonus} free signals." : "")), ct, Kb(inviter.Lang));
         return inviter;
     }
 
@@ -201,51 +307,59 @@ public sealed class SubscriberBot(
     {
         var bonus = subs.Sales.ReferralBonus;
         var name = await BotUsernameAsync(ct);
-        if (name is null) return "❌ لینک دعوت ساخته نشد؛ کمی بعد دوباره امتحان کنید.";
+        if (name is null) return L(s.Lang, "❌ لینک دعوت ساخته نشد؛ کمی بعد دوباره امتحان کنید.", "❌ Could not make the invite link; try again later.");
         var link = InviteLink(name, s.ChatId);
-        return "🎁 <b>دوستان را دعوت کنید</b>\n\n" +
-               (bonus > 0 ? $"برای هر دوستی که با لینک شما عضو شود و <b>اولین خرید</b> را انجام دهد، <b>{bonus} سیگنال رایگان</b> می‌گیرید.\n" : "") +
-               "دوستان شما هم سیگنال‌های آزمایشی رایگان می‌گیرند.\n\n" +
-               $"لینک شما:\n{link}\n\n" +
-               $"👥 دعوت‌شده‌ها: {s.Referrals} | 🎁 سیگنال جایزه تا حالا: {s.ReferralSignalsEarned}";
+        return L(s.Lang,
+            "🎁 <b>دوستان را دعوت کنید</b>\n\n" +
+            (bonus > 0 ? $"برای هر دوستی که با لینک شما عضو شود و <b>اولین خرید</b> را انجام دهد، <b>{bonus} سیگنال رایگان</b> می‌گیرید.\n" : "") +
+            "دوستان شما هم سیگنال‌های آزمایشی رایگان می‌گیرند.\n\n" +
+            $"لینک شما:\n{link}\n\n👥 دعوت‌شده‌ها: {s.Referrals} | 🎁 سیگنال جایزه تا حالا: {s.ReferralSignalsEarned}",
+            "🎁 <b>Invite your friends</b>\n\n" +
+            (bonus > 0 ? $"For every friend who joins with your link and makes a <b>first purchase</b>, you get <b>{bonus} free signals</b>.\n" : "") +
+            "Your friends get free test signals too.\n\n" +
+            $"Your link:\n{link}\n\n👥 Invited: {s.Referrals} | 🎁 Reward signals so far: {s.ReferralSignalsEarned}");
     }
 
     /// <summary>After a user's first payment, gives their inviter the bonus and tells both sides.</summary>
     private async Task RewardReferralAsync(long buyerChatId, CancellationToken ct)
     {
         if (subs.RewardReferral(buyerChatId) is not { } r) return;
-        await tg.SendToAsync(r.Inviter.ChatId, $"🎁 <b>{r.Bonus} سیگنال رایگان گرفتید!</b> یکی از دوستانی که دعوت کردید خرید کرد. ممنون!\n{AccessLine(r.Inviter)}", ct, Keyboard);
+        await tg.SendToAsync(r.Inviter.ChatId, L(r.Inviter.Lang,
+            $"🎁 <b>{r.Bonus} سیگنال رایگان گرفتید!</b> یکی از دوستانی که دعوت کردید خرید کرد. ممنون!\n",
+            $"🎁 <b>You got {r.Bonus} free signals!</b> A friend you invited made a purchase. Thank you!\n") + AccessLine(r.Inviter), ct, Kb(r.Inviter.Lang));
         await tg.SendToAsync(AdminId, $"🎁 جایزهٔ دعوت: {Html(r.Inviter.Display)} {r.Bonus} سیگنال گرفت.", ct);
     }
 
-    private string Promo(long chatId, string text)
+    private string Promo(long chatId, string text, string lang)
     {
         var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length < 2) return "🏷 کد را بعد از دستور بنویسید، مثلاً: <code>/promo GOLD5</code>";
+        if (parts.Length < 2) return L(lang, "🏷 کد را بعد از دستور بنویسید، مثلاً: <code>/promo GOLD5</code>", "🏷 Write the code after the command, for example: <code>/promo GOLD5</code>");
         var (error, promo) = subs.UsePromo(chatId, parts[1], DateTime.UtcNow);
         if (error is not null)
             return error switch
             {
-                "EXPIRED" => "⌛ این کد منقضی شده.",
-                "USED_UP" => "😕 ظرفیت این کد تمام شده.",
-                "ALREADY" => "ℹ️ شما این کد را قبلاً استفاده کرده‌اید.",
-                _ => "❌ این کد وجود ندارد.",
+                "EXPIRED" => L(lang, "⌛ این کد منقضی شده.", "⌛ This code has expired."),
+                "USED_UP" => L(lang, "😕 ظرفیت این کد تمام شده.", "😕 This code has been used up."),
+                "ALREADY" => L(lang, "ℹ️ شما این کد را قبلاً استفاده کرده‌اید.", "ℹ️ You already used this code."),
+                _ => L(lang, "❌ این کد وجود ندارد.", "❌ This code does not exist."),
             };
         log.LogInformation("Promo {Code} used by {Chat}", promo!.Code, chatId);
-        var what = promo.Days > 0 ? $"{promo.Days} روز VIP" + (promo.Signals > 0 ? $" + {promo.Signals} سیگنال" : "") : $"{promo.Signals} سیگنال";
-        return $"✅ <b>کد فعال شد: {what}</b>\n{AccessLine(subs.Get(chatId)!)}";
+        var what = promo.Days > 0
+            ? L(lang, $"{promo.Days} روز VIP", $"{promo.Days} VIP days") + (promo.Signals > 0 ? L(lang, $" + {promo.Signals} سیگنال", $" + {promo.Signals} signals") : "")
+            : L(lang, $"{promo.Signals} سیگنال", $"{promo.Signals} signals");
+        return L(lang, $"✅ <b>کد فعال شد: {what}</b>\n", $"✅ <b>Code applied: {what}</b>\n") + AccessLine(subs.Get(chatId)!);
     }
 
     /// <summary>
     /// Every real signal with its result — wins and losses — so buyers can judge the bot honestly.
     /// Results are the bot's own (the plan: 50% at TP1, 30% at TP2, 20% at TP3).
     /// </summary>
-    public string History(int count = 15)
+    public string History(string lang = "fa", int count = 15)
     {
         var real = signals.GetAll().Where(s => !s.IsDemo).ToList();
-        if (real.Count == 0) return "📜 هنوز سیگنال واقعی فرستاده نشده.";
+        if (real.Count == 0) return L(lang, "📜 هنوز سیگنال واقعی فرستاده نشده.", "📜 No real signal has been sent yet.");
         var closed = real.Where(s => s.Status == SignalStatus.Closed && s.ResultR is not null).ToList();
-        var sb = new StringBuilder($"📜 <b>تاریخچهٔ سیگنال‌ها</b> (همه، با برد و باخت)\n\n");
+        var sb = new StringBuilder(L(lang, "📜 <b>تاریخچهٔ سیگنال‌ها</b> (همه، با برد و باخت)\n\n", "📜 <b>Signal history</b> (all of them, wins and losses)\n\n"));
         foreach (var s in real.OrderByDescending(s => s.Id).Take(count))
         {
             var icon = s.Status switch
@@ -256,16 +370,18 @@ public sealed class SubscriberBot(
                 SignalStatus.Pending or SignalStatus.Active => "⏳",
                 _ => "⚪",
             };
-            sb.AppendLine($"{icon} #{s.Id} {settings.Date(s.CreatedUtc)} {(s.Side == Side.Buy ? "خرید" : "فروش")} {s.Entry.ToString("0.00", CultureInfo.InvariantCulture)} — {StatusDari(s)}");
+            sb.AppendLine($"{icon} #{s.Id} {Market(s)} {settings.Date(s.CreatedUtc)} {(s.Side == Side.Buy ? L(lang, "خرید", "buy") : L(lang, "فروش", "sell"))} " +
+                          $"{s.Entry.ToString("F" + s.PriceDigits, CultureInfo.InvariantCulture)} — {StatusText(s, lang)}");
         }
         if (closed.Count > 0)
         {
-            var total = closed.Sum(s => s.ResultR!.Value);
+            var total = closed.Sum(s => s.ResultR!.Value).ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture);
             var wins = closed.Count(s => s.ResultR > 0);
-            sb.AppendLine($"\n<b>همه:</b> {closed.Count} بسته، {wins} برد، {closed.Count(s => s.ResultR < 0)} باخت، " +
-                          $"مجموع <b>{total.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R</b>");
+            var losses = closed.Count(s => s.ResultR < 0);
+            sb.AppendLine(L(lang, $"\n<b>همه:</b> {closed.Count} بسته، {wins} برد، {losses} باخت، مجموع <b>{total}R</b>",
+                                  $"\n<b>All:</b> {closed.Count} closed, {wins} won, {losses} lost, total <b>{total}R</b>"));
         }
-        sb.Append("⚪ = لیمیت پر نشد یا لغو شد (بدون سود و ضرر)\n1R = فاصلهٔ ورود تا حد ضرر.\n\n" + Disclaimer);
+        sb.Append(L(lang, "⚪ = لیمیت پر نشد یا لغو شد (بدون سود و ضرر)\n1R = فاصلهٔ ورود تا حد ضرر.\n\n", "⚪ = limit not filled or cancelled (no profit, no loss)\n1R = the distance from entry to stop loss.\n\n") + Disclaimer(lang));
         return sb.ToString();
     }
 
@@ -279,12 +395,15 @@ public sealed class SubscriberBot(
             {
                 subs.Change(u.ChatId, s => s.VipSoonNoticeFor = until);
                 var days = Math.Max(1, (int)Math.Ceiling((until - nowUtc).TotalDays));
-                await tg.SendToAsync(u.ChatId, $"⏰ <b>VIP شما {days} روز دیگر تمام می‌شود</b> ({settings.Date(until)}).\nبرای ادامه بدون وقفه: /buy", ct, Keyboard);
+                await tg.SendToAsync(u.ChatId, L(u.Lang,
+                    $"⏰ <b>VIP شما {days} روز دیگر تمام می‌شود</b> ({settings.Date(until)}).\nبرای ادامه بدون وقفه: /buy",
+                    $"⏰ <b>Your VIP ends in {days} day(s)</b> ({settings.Date(until)}).\nRenew without a break: /buy"), ct, Kb(u.Lang));
             }
             else if (until <= nowUtc && nowUtc - until < TimeSpan.FromDays(7) && u.VipEndedNoticeFor != until)
             {
                 subs.Change(u.ChatId, s => s.VipEndedNoticeFor = until);
-                await tg.SendToAsync(u.ChatId, "👑 <b>VIP شما تمام شد.</b>\n" + AccessLine(subs.Get(u.ChatId)!) + "\nتمدید: /buy", ct, Keyboard);
+                await tg.SendToAsync(u.ChatId, L(u.Lang, "👑 <b>VIP شما تمام شد.</b>\n", "👑 <b>Your VIP has ended.</b>\n") + AccessLine(subs.Get(u.ChatId)!) +
+                                               L(u.Lang, "\nتمدید: /buy", "\nRenew: /buy"), ct, Kb(u.Lang));
             }
         }
     }
@@ -295,58 +414,62 @@ public sealed class SubscriberBot(
     {
         var sales = subs.Sales;
         var sub = subs.Get(chatId);
+        var lang = sub?.Lang ?? "fa";
         if (!sales.Enabled)
         {
-            await tg.SendToAsync(chatId, "🎁 فعلاً همهٔ سیگنال‌ها رایگان است؛ خرید لازم نیست.", ct, Keyboard);
+            await tg.SendToAsync(chatId, L(lang, "🎁 فعلاً همهٔ سیگنال‌ها رایگان است؛ خرید لازم نیست.", "🎁 All signals are free for now; no need to buy."), ct, Kb(lang));
             return;
         }
-        var sb = new StringBuilder("💎 <b>خرید سیگنال</b>\n");
+        var sb = new StringBuilder(L(lang, "💎 <b>خرید سیگنال</b>\n", "💎 <b>Buy signals</b>\n"));
         if (sub is not null) sb.AppendLine(AccessLine(sub));
         sb.AppendLine();
         var rows = new List<object[]>();
         foreach (var p in sales.Packages)
         {
-            sb.AppendLine($"• <b>{Html(p.Title)}</b> — {PackageWhat(p)}");
+            sb.AppendLine($"• <b>{Html(p.Title)}</b> — {PackageWhat(p, lang)}");
             var row = new List<object>();
             if (p.Stars > 0) row.Add(new { text = $"⭐ {p.Stars} Stars", callback_data = $"buy:stars:{p.Id}" });
             if (p.CryptoUsd > 0 && sales.CryptoWallet.Length > 0)
                 row.Add(new { text = $"💲 {p.CryptoUsd.ToString("0.##", CultureInfo.InvariantCulture)} USDT", callback_data = $"buy:crypto:{p.Id}" });
             if (row.Count > 0) rows.Add(row.ToArray());
         }
-        sb.AppendLine("\n⭐ Stars را مستقیم در تلگرام می‌خرید (کارت بانکی، Apple Pay، Google Pay).");
-        if (sales.CryptoWallet.Length > 0) sb.AppendLine($"💲 کریپتو: {Html(sales.CryptoNetwork)}، بعد از تأیید مدیر فعال می‌شود.");
+        sb.AppendLine(L(lang, "\n⭐ Stars را مستقیم در تلگرام می‌خرید (کارت بانکی، Apple Pay، Google Pay).", "\n⭐ Stars are bought inside Telegram (card, Apple Pay, Google Pay)."));
+        if (sales.CryptoWallet.Length > 0)
+            sb.AppendLine(L(lang, $"💲 کریپتو: {Html(sales.CryptoNetwork)}، بعد از تأیید مدیر فعال می‌شود.", $"💲 Crypto: {Html(sales.CryptoNetwork)}, active after the admin checks it."));
         sb.AppendLine();
-        sb.Append(Disclaimer);
+        sb.Append(Disclaimer(lang));
         await tg.SendToAsync(chatId, sb.ToString(), ct, JsonSerializer.Serialize(new { inline_keyboard = rows }));
     }
 
-    private static string PackageWhat(SalesPackage p) =>
-        p.Days > 0 ? $"{p.Days} روز سیگنال نامحدود" + (p.Signals > 0 ? $" + {p.Signals} سیگنال" : "") : $"{p.Signals} سیگنال";
+    private static string PackageWhat(SalesPackage p, string lang = "fa") => p.Days > 0
+        ? L(lang, $"{p.Days} روز سیگنال نامحدود", $"{p.Days} days of unlimited signals") + (p.Signals > 0 ? L(lang, $" + {p.Signals} سیگنال", $" + {p.Signals} signals") : "")
+        : L(lang, $"{p.Signals} سیگنال", $"{p.Signals} signals");
 
     /// <summary>Taps on buy and admin buttons. Returns the short note for answerCallbackQuery, or null if not ours.</summary>
     public async Task<string?> HandleCallbackAsync(long fromId, string data, CancellationToken ct)
     {
         var parts = data.Split(':');
+        var lang = Lang(fromId);
         if (parts.Length == 3 && parts[0] == "buy")
         {
             var pkg = subs.Sales.Packages.FirstOrDefault(p => p.Id == parts[2]);
-            if (pkg is null) return "این بسته دیگر نیست";
-            if (parts[1] == "stars") return await SendInvoiceAsync(fromId, pkg, ct) ? "" : "خطا، دوباره امتحان کنید";
-            if (parts[1] == "crypto") { await StartCryptoAsync(fromId, pkg, ct); return ""; }
+            if (pkg is null) return L(lang, "این بسته دیگر نیست", "This package no longer exists");
+            if (parts[1] == "stars") return await SendInvoiceAsync(fromId, pkg, lang, ct) ? "" : L(lang, "خطا، دوباره امتحان کنید", "Error, please try again");
+            if (parts[1] == "crypto") { await StartCryptoAsync(fromId, pkg, lang, ct); return ""; }
         }
         if (parts.Length == 3 && parts[0] == "pay" && fromId == AdminId)
             return await DecideCryptoAsync(parts[2], parts[1] == "ok", ct);
         return null;
     }
 
-    private async Task<bool> SendInvoiceAsync(long chatId, SalesPackage p, CancellationToken ct)
+    private async Task<bool> SendInvoiceAsync(long chatId, SalesPackage p, string lang, CancellationToken ct)
     {
         var title = p.Title.Length > 32 ? p.Title[..32] : p.Title;
         var result = await tg.CallAsync("sendInvoice", new Dictionary<string, object?>
         {
             ["chat_id"] = chatId,
             ["title"] = title,
-            ["description"] = $"سیگنال طلا XAUUSD — {PackageWhat(p)}. مشورهٔ مالی نیست.",
+            ["description"] = L(lang, $"سیگنال طلا XAUUSD — {PackageWhat(p, lang)}. مشورهٔ مالی نیست.", $"Gold XAUUSD signals — {PackageWhat(p, lang)}. Not financial advice."),
             ["payload"] = $"pkg:{p.Id}",
             ["currency"] = "XTR",
             ["prices"] = new[] { new { label = title, amount = p.Stars } },
@@ -361,11 +484,12 @@ public sealed class SubscriberBot(
         var amount = q.TryGetProperty("total_amount", out var a) ? a.GetInt32() : 0;
         var pkg = payload.StartsWith("pkg:") ? subs.Sales.Packages.FirstOrDefault(p => p.Id == payload[4..]) : null;
         var ok = pkg is not null && pkg.Stars == amount && Str(q, "currency") == "XTR";
+        var lang = q.TryGetProperty("from", out var from) && from.TryGetProperty("id", out var id) ? Lang(id.GetInt64()) : "fa";
         await tg.CallAsync("answerPreCheckoutQuery", new Dictionary<string, object?>
         {
             ["pre_checkout_query_id"] = Str(q, "id"),
             ["ok"] = ok,
-            ["error_message"] = ok ? null : "این بسته تغییر کرده. لطفاً دوباره /buy را بزنید.",
+            ["error_message"] = ok ? null : L(lang, "این بسته تغییر کرده. لطفاً دوباره /buy را بزنید.", "This package has changed. Please use /buy again."),
         }, ct);
     }
 
@@ -384,13 +508,14 @@ public sealed class SubscriberBot(
             ChatId = chatId, Method = "stars", PackageId = pkg?.Id ?? payload, Stars = stars, Reference = charge, Status = "paid", CreatedUtc = now,
         });
         log.LogInformation("Stars payment: {Stars} from {Chat} for {Package}", stars, chatId, pkg?.Id);
-        await tg.SendToAsync(chatId, $"✅ <b>پرداخت موفق بود. ممنون!</b>\n{(sub is null ? "" : AccessLine(sub))}", ct, Keyboard);
+        var lang = sub?.Lang ?? "fa";
+        await tg.SendToAsync(chatId, L(lang, "✅ <b>پرداخت موفق بود. ممنون!</b>\n", "✅ <b>Payment received. Thank you!</b>\n") + (sub is null ? "" : AccessLine(sub)), ct, Kb(lang));
         await tg.SendToAsync(AdminId, $"💰 فروش با Stars: {Html(sub?.Display ?? chatId.ToString(CultureInfo.InvariantCulture))} — {Html(pkg?.Title ?? payload)} — ⭐ {stars}\n" +
                                       $"بازپرداخت: <code>/refund {Html(charge)}</code>", ct);
         await RewardReferralAsync(chatId, ct);
     }
 
-    private async Task StartCryptoAsync(long chatId, SalesPackage p, CancellationToken ct)
+    private async Task StartCryptoAsync(long chatId, SalesPackage p, string lang, CancellationToken ct)
     {
         var sales = subs.Sales;
         if (sales.CryptoWallet.Length == 0) return;
@@ -399,31 +524,34 @@ public sealed class SubscriberBot(
             ChatId = chatId, Method = "crypto", PackageId = p.Id, Usd = p.CryptoUsd, Status = "waiting_tx", CreatedUtc = DateTime.UtcNow,
         });
         lock (_lock) _awaitingTx[chatId] = pay.Id;
-        await tg.SendToAsync(chatId,
-            $"💲 <b>پرداخت با کریپتو — {Html(p.Title)}</b>\n\n" +
-            $"مبلغ: <b>{p.CryptoUsd.ToString("0.##", CultureInfo.InvariantCulture)} USDT</b>\n" +
-            $"شبکه: <b>{Html(sales.CryptoNetwork)}</b>\n" +
-            $"آدرس:\n<code>{Html(sales.CryptoWallet)}</code>\n\n" +
+        var amount = p.CryptoUsd.ToString("0.##", CultureInfo.InvariantCulture);
+        await tg.SendToAsync(chatId, L(lang,
+            $"💲 <b>پرداخت با کریپتو — {Html(p.Title)}</b>\n\nمبلغ: <b>{amount} USDT</b>\nشبکه: <b>{Html(sales.CryptoNetwork)}</b>\nآدرس:\n<code>{Html(sales.CryptoWallet)}</code>\n\n" +
             "⚠️ فقط روی همین شبکه بفرستید؛ شبکهٔ اشتباه = پول گم می‌شود.\n" +
             "بعد از فرستادن، <b>شناسهٔ تراکنش (TX hash)</b> را همین‌جا بفرستید. بعد از تأیید مدیر فعال می‌شود.\n" +
-            $"(اگر بعداً فرستادید: <code>/tx {pay.Id} شناسه</code>)", ct,
+            $"(اگر بعداً فرستادید: <code>/tx {pay.Id} شناسه</code>)",
+            $"💲 <b>Pay with crypto — {Html(p.Title)}</b>\n\nAmount: <b>{amount} USDT</b>\nNetwork: <b>{Html(sales.CryptoNetwork)}</b>\nAddress:\n<code>{Html(sales.CryptoWallet)}</code>\n\n" +
+            "⚠️ Send only on this network; the wrong network = lost money.\n" +
+            "After sending, send the <b>transaction ID (TX hash)</b> here. It becomes active after the admin checks it.\n" +
+            $"(If you send it later: <code>/tx {pay.Id} TXHASH</code>)"), ct,
             JsonSerializer.Serialize(new { force_reply = true, input_field_placeholder = "TX hash" }));
     }
 
-    private string TxCommand(long chatId, string text)
+    private string TxCommand(long chatId, string text, string lang)
     {
         var parts = text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length != 3) return "بنویسید: <code>/tx شمارهٔ_پرداخت شناسهٔ_تراکنش</code>";
+        if (parts.Length != 3) return L(lang, "بنویسید: <code>/tx شمارهٔ_پرداخت شناسهٔ_تراکنش</code>", "Write: <code>/tx PAYMENT_ID TX_HASH</code>");
         _ = OnCryptoTxAsync(chatId, parts[1], parts[2], CancellationToken.None);
-        return "⏳ دریافت شد؛ بعد از بررسی مدیر خبر می‌دهیم.";
+        return L(lang, "⏳ دریافت شد؛ بعد از بررسی مدیر خبر می‌دهیم.", "⏳ Received; we will tell you after the admin checks it.");
     }
 
     private async Task OnCryptoTxAsync(long chatId, string paymentId, string tx, CancellationToken ct)
     {
         tx = tx.Trim();
+        var lang = Lang(chatId);
         if (subs.Payments().Any(p => p.Reference == tx && p.Status is "pending" or "paid"))
         {
-            await tg.SendToAsync(chatId, "❌ این شناسهٔ تراکنش قبلاً ثبت شده.", ct, Keyboard);
+            await tg.SendToAsync(chatId, L(lang, "❌ این شناسهٔ تراکنش قبلاً ثبت شده.", "❌ This transaction ID was already used."), ct, Kb(lang));
             return;
         }
         var pay = subs.ChangePayment(paymentId, p =>
@@ -434,10 +562,11 @@ public sealed class SubscriberBot(
         });
         if (pay is null || pay.Status != "pending" || pay.ChatId != chatId)
         {
-            await tg.SendToAsync(chatId, "❌ این پرداخت پیدا نشد. دوباره /buy را بزنید.", ct, Keyboard);
+            await tg.SendToAsync(chatId, L(lang, "❌ این پرداخت پیدا نشد. دوباره /buy را بزنید.", "❌ Payment not found. Please use /buy again."), ct, Kb(lang));
             return;
         }
-        await tg.SendToAsync(chatId, "⏳ <b>شناسهٔ تراکنش دریافت شد.</b> مدیر آن را بررسی می‌کند و بعد از تأیید، بسته فعال می‌شود.", ct, Keyboard);
+        await tg.SendToAsync(chatId, L(lang, "⏳ <b>شناسهٔ تراکنش دریافت شد.</b> مدیر آن را بررسی می‌کند و بعد از تأیید، بسته فعال می‌شود.",
+                                             "⏳ <b>Transaction ID received.</b> The admin will check it and then activate your package."), ct, Kb(lang));
         await NotifyAdminPendingAsync(pay, ct);
     }
 
@@ -471,55 +600,60 @@ public sealed class SubscriberBot(
         if (before.Status != "pending") return "قبلاً بررسی شده: " + before.Status;
         var pay = subs.ChangePayment(paymentId, p => p.Status = approve ? "paid" : "rejected")!;
         var pkg = subs.Sales.Packages.FirstOrDefault(p => p.Id == pay.PackageId);
+        var lang = Lang(pay.ChatId);
         if (approve)
         {
             var now = DateTime.UtcNow;
             var sub = subs.Change(pay.ChatId, s => { SubscriberStore.Apply(s, pkg?.Signals ?? 0, pkg?.Days ?? 0, now); s.UsdPaid += pay.Usd; });
-            await tg.SendToAsync(pay.ChatId, $"✅ <b>پرداخت شما تأیید شد. ممنون!</b>\n{(sub is null ? "" : AccessLine(sub))}", ct, Keyboard);
+            await tg.SendToAsync(pay.ChatId, L(lang, "✅ <b>پرداخت شما تأیید شد. ممنون!</b>\n", "✅ <b>Your payment is confirmed. Thank you!</b>\n") + (sub is null ? "" : AccessLine(sub)), ct, Kb(lang));
             await RewardReferralAsync(pay.ChatId, ct);
             return "✅ تأیید شد";
         }
-        await tg.SendToAsync(pay.ChatId, "❌ پرداخت کریپتوی شما تأیید نشد (مبلغ یا تراکنش پیدا نشد). برای سوال: /paysupport", ct, Keyboard);
+        await tg.SendToAsync(pay.ChatId, L(lang, "❌ پرداخت کریپتوی شما تأیید نشد (مبلغ یا تراکنش پیدا نشد). برای سوال: /paysupport",
+                                                 "❌ Your crypto payment was not confirmed (amount or transaction not found). Questions: /paysupport"), ct, Kb(lang));
         return "❌ رد شد";
     }
 
     // ---------------------------------------------------------------- sending signals
 
     /// <summary>
-    /// Sends a new signal to every user with access and takes one signal from their balance (VIP and unlimited
-    /// users pay nothing). Users without signals left get a short notice, at most every 12 hours.
-    /// Returns the chat IDs that received it. Demo signals are never sent to users.
+    /// Sends a new signal to every user with access, in their language and with their own lot size, and takes one
+    /// signal from their balance (VIP and unlimited users pay nothing). Users without signals left get a short notice,
+    /// at most every 12 hours. Returns the chat IDs that received it. Demo signals are never sent to users.
     /// </summary>
     public async Task<List<long>> BroadcastSignalAsync(Signal signal, byte[] png, CancellationToken ct)
     {
         var sent = new List<long>();
         if (signal.IsDemo) return sent;
         var sales = subs.Sales;
-        var text = tg.PublicSignalText(signal);
+        var expires = signal.ExpiresUtc is { } exp ? $"{settings.Time(exp)} ({settings.Label})" : null;
         foreach (var user in subs.All().Where(u => u.ChatId != AdminId && !u.Blocked && !u.Gone))
         {
             var now = DateTime.UtcNow;
+            var lang = user.Lang;
             var free = !sales.Enabled || user.IsVip(now);
             if (!free && user.Credits <= 0)
             {
                 if (user.LastNoCreditNoticeUtc is null || now - user.LastNoCreditNoticeUtc > TimeSpan.FromHours(12))
                 {
                     subs.Change(user.ChatId, s => s.LastNoCreditNoticeUtc = now);
-                    await tg.SendToAsync(user.ChatId, $"🔔 <b>سیگنال جدید طلا ({(signal.Side == Side.Buy ? "خرید" : "فروش")}) همین حالا برای اعضا فرستاده شد.</b>\n" +
-                                                      "سیگنال شما تمام شده. برای گرفتن سیگنال‌های بعدی: /buy", ct, Keyboard);
+                    await tg.SendToAsync(user.ChatId, L(lang,
+                        $"🔔 <b>سیگنال جدید {Market(signal)} ({(signal.Side == Side.Buy ? "خرید" : "فروش")}) همین حالا برای اعضا فرستاده شد.</b>\nسیگنال شما تمام شده. برای گرفتن سیگنال‌های بعدی: /buy",
+                        $"🔔 <b>A new {Market(signal)} signal ({(signal.Side == Side.Buy ? "buy" : "sell")}) was just sent to members.</b>\nYou have no signals left. To get the next ones: /buy"), ct, Kb(lang));
                 }
                 continue;
             }
             // Take the signal first, give it back if Telegram cannot deliver.
             var after = subs.Change(user.ChatId, s => { if (!free) s.Credits--; s.SignalsReceived++; })!;
-            if (png.Length > 0) await tg.SendPhotoToChatAsync(user.ChatId, png, $"XAUUSD {(signal.Side == Side.Buy ? "BUY" : "SELL")} #{signal.Id}", ct);
+            if (png.Length > 0) await tg.SendPhotoToChatAsync(user.ChatId, png, $"{Market(signal)} {(signal.Side == Side.Buy ? "BUY" : "SELL")} #{signal.Id}", ct);
             var note = free ? "" : after.Credits switch
             {
-                0 => "\n\n📭 این آخرین سیگنال شما بود. برای ادامه: /buy",
-                <= 2 => $"\n\n📦 {after.Credits} سیگنال دیگر دارید. /buy",
+                0 => L(lang, "\n\n📭 این آخرین سیگنال شما بود. برای ادامه: /buy", "\n\n📭 This was your last signal. To continue: /buy"),
+                <= 2 => L(lang, $"\n\n📦 {after.Credits} سیگنال دیگر دارید. /buy", $"\n\n📦 You have {after.Credits} signals left. /buy"),
                 _ => "",
             };
-            if (await tg.SendToAsync(user.ChatId, text + note, ct, Keyboard))
+            var (lots, risk) = PersonalLots(user, signal);
+            if (await tg.SendToAsync(user.ChatId, NewSignal(signal, lang, lots, risk, expires) + note, ct, Kb(lang)))
             {
                 sent.Add(user.ChatId);
             }
@@ -533,16 +667,29 @@ public sealed class SubscriberBot(
         return sent;
     }
 
-    /// <summary>TP/SL/cancel updates go to everyone who received the signal.</summary>
-    public async Task BroadcastUpdateAsync(Signal signal, string updateText, CancellationToken ct)
+    /// <summary>TP/SL/cancel updates (with what to do now) go to everyone who received the signal, in their language.</summary>
+    public async Task BroadcastUpdateAsync(Signal signal, SignalStatus oldStatus, int oldTpHit, CancellationToken ct)
     {
-        var message = TelegramNotifier.UpdateMessage(signal, updateText);
         foreach (var chatId in signal.SentTo.Distinct())
         {
-            await tg.SendToAsync(chatId, message, ct);
+            var lang = Lang(chatId);
+            if (Change(oldStatus, oldTpHit, signal, lang) is not { } text) continue;
+            await tg.SendToAsync(chatId, Update(signal, text, lang), ct);
             await Task.Delay(50, ct);
         }
     }
+
+    /// <summary>High-impact news is coming: warn everyone who holds one of the open signals.</summary>
+    public async Task WarnOpenTradesAsync(IEnumerable<Signal> open, string newsTitle, int minutes, CancellationToken ct)
+    {
+        foreach (var s in open.Where(s => s.Status == SignalStatus.Active))
+            foreach (var chatId in s.SentTo.Distinct())
+            {
+                await tg.SendToAsync(chatId, NewsWarning(s, newsTitle, minutes, Lang(chatId)), ct);
+                await Task.Delay(50, ct);
+            }
+    }
+
 
     // ---------------------------------------------------------------- admin
 
@@ -641,7 +788,7 @@ public sealed class SubscriberBot(
         }
         else return "❌ مقدار درست نیست: عدد (سیگنال)، مثلاً 30d (روز) یا unlimited";
         subs.AddPayment(new Payment { ChatId = user.ChatId, Method = "gift", PackageId = what, Status = "paid", CreatedUtc = now });
-        await tg.SendToAsync(user.ChatId, $"🎁 <b>هدیه از مدیر: {gift}</b>\n{AccessLine(after!)}", ct, Keyboard);
+        await tg.SendToAsync(user.ChatId, $"🎁 <b>هدیه از مدیر: {gift}</b>\n{AccessLine(after!)}", ct, Kb(user.Lang));
         return $"✅ به {Html(user.Display)} داده شد: {gift}\n{AccessLine(after!)}";
     }
 
@@ -692,7 +839,7 @@ public sealed class SubscriberBot(
             s.Credits = Math.Max(0, s.Credits - pkg.Signals);
             if (pkg.Days > 0 && s.VipUntilUtc is { } v) s.VipUntilUtc = v.AddDays(-pkg.Days);
         });
-        await tg.SendToAsync(pay.ChatId, $"↩️ {pay.Stars} Stars به شما برگردانده شد.", ct, Keyboard);
+        await tg.SendToAsync(pay.ChatId, $"↩️ {pay.Stars} Stars به شما برگردانده شد.", ct, Kb(Lang(pay.ChatId)));
         return $"✅ {pay.Stars} Stars برگردانده شد.";
     }
 
@@ -701,7 +848,7 @@ public sealed class SubscriberBot(
         var n = 0;
         foreach (var u in subs.All().Where(u => u.ChatId != AdminId && !u.Blocked && !u.Gone))
         {
-            if (await tg.SendToAsync(u.ChatId, "📢 " + Html(message), ct, Keyboard)) n++;
+            if (await tg.SendToAsync(u.ChatId, "📢 " + Html(message), ct, Kb(u.Lang))) n++;
             else subs.Change(u.ChatId, s => s.Gone = true);
             await Task.Delay(50, ct);
         }

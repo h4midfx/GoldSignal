@@ -79,7 +79,7 @@ public sealed class SignalWorker(
                 if (TelegramNotifier.DescribeChange(oldStatus, oldTp, sig) is { } text)
                 {
                     await telegram.SendUpdateAsync(sig, text, ct);
-                    await subscribers.BroadcastUpdateAsync(sig, text, ct);
+                    await subscribers.BroadcastUpdateAsync(sig, oldStatus, oldTp, ct);
                 }
             }
 
@@ -94,6 +94,7 @@ public sealed class SignalWorker(
                     (e.Forecast is not null ? $"پیش‌بینی: {System.Net.WebUtility.HtmlEncode(e.Forecast)} | قبلی: {System.Net.WebUtility.HtmlEncode(e.Previous ?? "—")}\n" : "") +
                     $"از {botSettings.Time(e.TimeUtc.AddMinutes(-settings.NewsBlackoutBeforeMinutes))} تا {botSettings.Time(e.TimeUtc.AddMinutes(settings.NewsBlackoutAfterMinutes))} سیگنال جدید داده نمی‌شود." +
                     (open ? "\n⚠️ یک معاملهٔ باز دارید — قیمت ممکن است تند حرکت کند. حد ضرر را چک کنید." : ""), ct);
+                await subscribers.WarnOpenTradesAsync(store.GetOpen(), e.Title, (int)Math.Ceiling((e.TimeUtc - now).TotalMinutes), ct);
             }
             _newsReminded.RemoveWhere(k => DateTime.Parse(k.Split('|')[0], null, System.Globalization.DateTimeStyles.RoundtripKind) < now.AddHours(-2));
 

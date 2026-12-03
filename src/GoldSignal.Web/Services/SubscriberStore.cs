@@ -75,6 +75,12 @@ public sealed class Subscriber
     public double UsdPaid { get; set; }
     /// <summary>The last time the user got the "out of signals" message, so it is not repeated for every signal.</summary>
     public DateTime? LastNoCreditNoticeUtc { get; set; }
+    /// <summary>"fa" (Dari) or "en" (English).</summary>
+    public string Lang { get; set; } = "fa";
+    /// <summary>The user's own account size in dollars, for a personal lot size on every signal (null = not set).</summary>
+    public double? AccountSize { get; set; }
+    /// <summary>Percent of the account the user risks per trade.</summary>
+    public double RiskPercent { get; set; } = 1;
     /// <summary>The user who invited this one (from the invite link).</summary>
     public long? ReferredBy { get; set; }
     /// <summary>True once the inviter got the reward for this user's first payment.</summary>

@@ -7,6 +7,11 @@ public enum SignalStatus { Pending, Active, Closed, Expired, Cancelled }
 public sealed class Signal
 {
     public long Id { get; set; }
+    /// <summary>Market, as the price provider names it ("XAU/USD" gold, "XAG/USD" silver). Old signals are gold.</summary>
+    public string Symbol { get; set; } = "XAU/USD";
+    /// <summary>Decimals to show prices with: 3 for silver, 2 for gold.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public int PriceDigits => Symbol.StartsWith("XAG", StringComparison.OrdinalIgnoreCase) ? 3 : 2;
     /// <summary>Identifies the setup (side + time of the structure break) so it is never sent twice.</summary>
     public string SetupKey { get; set; } = "";
     public DateTime CreatedUtc { get; set; }

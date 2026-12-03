@@ -1,0 +1,113 @@
+using System.Globalization;
+using System.Net;
+using System.Text;
+using GoldSignal.Core;
+
+namespace GoldSignal.Web.Services;
+
+/// <summary>
+/// Signal and trade-update texts for subscribers, in Dari ("fa") or English ("en"), with an optional personal lot size.
+/// </summary>
+public static class SignalTexts
+{
+    public static readonly IReadOnlyDictionary<string, string> ReasonsEn = new Dictionary<string, string>
+    {
+        ["HTF_H1"] = "1-hour trend agrees",
+        ["HTF_H4"] = "4-hour trend agrees",
+        ["CHOCH"] = "Change of character (CHoCH) on M15",
+        ["BOS"] = "Break of structure (BOS) on M15",
+        ["SWEEP_SWING"] = "Liquidity above/below the last swing was taken (sweep)",
+        ["SWEEP_ASIA"] = "Asian session liquidity was taken",
+        ["FVG"] = "Entry in a fair value gap (FVG)",
+        ["OB"] = "Fresh order block (OB)",
+        ["DISCOUNT"] = "Entry in the discount zone",
+        ["PREMIUM"] = "Entry in the premium zone",
+        ["KILLZONE_LONDON"] = "London killzone",
+        ["KILLZONE_NY"] = "New York killzone",
+    };
+
+    public static string L(string lang, string fa, string en) => lang == "en" ? en : fa;
+
+    public static string Disclaimer(string lang) => L(lang,
+        "⚠️ سیگنال‌ها مشورهٔ مالی نیستند. معامله با طلا ریسک بالا دارد و ممکن است پول از دست بدهید. نتیجهٔ گذشته تضمین آینده نیست. اول روی حساب دمو امتحان کنید.",
+        "⚠️ Signals are not financial advice. Trading is high risk and you can lose money. Past results do not guarantee future results. Try on a demo account first.");
+
+    private static string P(double v, int digits = 2) => WebUtility.HtmlEncode(v.ToString("F" + digits, CultureInfo.InvariantCulture));
+
+    public static string Market(Signal s) => string.IsNullOrEmpty(s.Symbol) ? "XAUUSD" : s.Symbol.Replace("/", "");
+
+    /// <summary>The new-signal message for a subscriber. lots/riskMoney: from the user's own account size, if set.</summary>
+    public static string NewSignal(Signal s, string lang, double? lots = null, double? riskMoney = null, string? expiresLocal = null)
+    {
+        var buy = s.Side == Side.Buy;
+        var d = s.PriceDigits;
+        var sb = new StringBuilder();
+        var market = Market(s);
+        if (lang == "en")
+        {
+            sb.AppendLine($"{(buy ? "🟢" : "🔴")} <b>{(buy ? "BUY" : "SELL")} {market}</b> — {(s.OrderType == OrderType.Market ? "market" : "limit")}");
+            sb.AppendLine();
+            sb.AppendLine($"Entry: <code>{P(s.Entry, d)}</code>");
+            sb.AppendLine($"Stop loss: <code>{P(s.StopLoss, d)}</code>");
+            sb.AppendLine($"TP1: <code>{P(s.Tp1, d)}</code> (close 50%)");
+            sb.AppendLine($"TP2: <code>{P(s.Tp2, d)}</code> (close 30%)");
+            sb.AppendLine($"TP3: <code>{P(s.Tp3, d)}</code> (close 20%)");
+            if (lots is { } l && riskMoney is { } m) sb.AppendLine($"📦 Your size: <b>{l.ToString("0.00", CultureInfo.InvariantCulture)} lots</b> (risk ${m.ToString("0.00", CultureInfo.InvariantCulture)})");
+            else sb.AppendLine("📦 Set your account size for your own lot size: /lot");
+            sb.AppendLine($"Score: {s.Score}/100\n\nWhy:");
+            foreach (var r in s.Reasons) sb.AppendLine("• " + ReasonsEn.GetValueOrDefault(r, r));
+            if (expiresLocal is not null) sb.AppendLine($"\n⏳ Limit order valid until {expiresLocal}");
+        }
+        else
+        {
+            sb.AppendLine($"{(buy ? "🟢" : "🔴")} <b>سیگنال {(buy ? "خرید" : "فروش")} {market}</b> — {(s.OrderType == OrderType.Market ? "مارکت" : "لیمیت")}");
+            sb.AppendLine();
+            sb.AppendLine($"ورود: <code>{P(s.Entry, d)}</code>");
+            sb.AppendLine($"حد ضرر: <code>{P(s.StopLoss, d)}</code>");
+            sb.AppendLine($"حد سود ۱: <code>{P(s.Tp1, d)}</code> (بستن ۵۰٪)");
+            sb.AppendLine($"حد سود ۲: <code>{P(s.Tp2, d)}</code> (بستن ۳۰٪)");
+            sb.AppendLine($"حد سود ۳: <code>{P(s.Tp3, d)}</code> (بستن ۲۰٪)");
+            if (lots is { } l && riskMoney is { } m) sb.AppendLine($"📦 حجم شما: <b>{l.ToString("0.00", CultureInfo.InvariantCulture)} لات</b> (ریسک {m.ToString("0.00", CultureInfo.InvariantCulture)}$)");
+            else sb.AppendLine("📦 برای حجم لات مخصوص خودتان، اندازهٔ حساب را بدهید: /lot");
+            sb.AppendLine($"امتیاز: {s.Score}/100\n\nدلایل:");
+            foreach (var r in s.Reasons) sb.AppendLine("• " + TelegramNotifier.ReasonsDari.GetValueOrDefault(r, r));
+            if (expiresLocal is not null) sb.AppendLine($"\n⏳ اعتبار سفارش لیمیت تا {expiresLocal}");
+        }
+        sb.AppendLine();
+        sb.Append(Disclaimer(lang));
+        return sb.ToString();
+    }
+
+    /// <summary>What changed in a signal (TP hit, SL, cancelled…) with what to do now, or null when nothing to say.</summary>
+    public static string? Change(SignalStatus oldStatus, int oldTpHit, Signal s, string lang)
+    {
+        if (lang != "en") return TelegramNotifier.DescribeChange(oldStatus, oldTpHit, s);
+        if (s.Status == SignalStatus.Closed)
+            return s.CloseReason switch
+            {
+                "tp3" => "🏆 TP3 hit — trade fully closed",
+                "sl" => "❌ Stop loss hit",
+                _ => s.TpHit >= 2 ? "🔒 Rest of the trade closed at TP1" : "🔒 Rest of the trade closed at entry (break-even)",
+            };
+        if (s.Status == SignalStatus.Expired) return "⌛ Limit order was not filled and is cancelled";
+        if (s.Status == SignalStatus.Cancelled)
+            return s.CloseReason == "news" ? "📰 Limit order cancelled because of high-impact news" : "↩️ Price reached TP1 without filling the limit; order cancelled";
+        var lines = new List<string>();
+        if (oldStatus == SignalStatus.Pending && s.Status == SignalStatus.Active) lines.Add("✅ Limit order filled");
+        if (oldTpHit < 1 && s.TpHit >= 1) lines.Add("🎯 TP1 hit — close 50% and move your stop loss to entry");
+        if (oldTpHit < 2 && s.TpHit >= 2) lines.Add("🎯 TP2 hit — close another 30% and move your stop loss to TP1");
+        return lines.Count > 0 ? string.Join("\n", lines) : null;
+    }
+
+    public static string Update(Signal s, string text, string lang)
+    {
+        if (lang != "en") return TelegramNotifier.UpdateMessage(s, text);
+        var result = s.ResultR is { } r ? $"\nResult: {r.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R" : "";
+        return $"Signal #{s.Id} {Market(s)} ({(s.Side == Side.Buy ? "buy" : "sell")} from {P(s.Entry, s.PriceDigits)})\n{text}{result}";
+    }
+
+    /// <summary>"High-impact news soon" warning for someone holding an open trade.</summary>
+    public static string NewsWarning(Signal s, string title, int minutes, string lang) => L(lang,
+        $"⏰ <b>خبر مهم دالر تا {minutes} دقیقه دیگر</b> ({WebUtility.HtmlEncode(title)})\n⚠️ معاملهٔ #{s.Id} {Market(s)} باز است؛ قیمت ممکن است تند حرکت کند. حد ضرر را چک کنید یا بخشی از سود را ببندید.",
+        $"⏰ <b>High-impact USD news in {minutes} minutes</b> ({WebUtility.HtmlEncode(title)})\n⚠️ Signal #{s.Id} {Market(s)} is still open; price can move fast. Check your stop loss or take some profit.");
+}

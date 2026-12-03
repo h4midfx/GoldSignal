@@ -216,9 +216,31 @@ public sealed class TelegramBot(
                 new { command = "history", description = "📜 همهٔ سیگنال‌ها با برد و باخت" },
                 new { command = "invite", description = "🎁 دعوت دوستان، سیگنال رایگان" },
                 new { command = "promo", description = "🏷 کد تخفیف" },
+                new { command = "lot", description = "📦 حجم لات مخصوص من" },
+                new { command = "lang", description = "🌐 English / دری" },
                 new { command = "paysupport", description = "🆘 کمک برای پرداخت" },
                 new { command = "help", description = "❓ راهنما" },
             },
+        }, ct);
+        // Users whose Telegram app is in English see the same menu in English.
+        await PostAsync(http, baseUrl + "setMyCommands", new
+        {
+            commands = new[]
+            {
+                new { command = "start", description = "🟡 Start and free test signals" },
+                new { command = "buy", description = "💎 Buy signals (Stars or crypto)" },
+                new { command = "me", description = "👤 Signals left" },
+                new { command = "signal", description = "📈 My last signal" },
+                new { command = "score", description = "📊 The bot's real results" },
+                new { command = "history", description = "📜 Every signal, wins and losses" },
+                new { command = "invite", description = "🎁 Invite friends, free signals" },
+                new { command = "promo", description = "🏷 Promo code" },
+                new { command = "lot", description = "📦 My lot size" },
+                new { command = "lang", description = "🌐 دری / English" },
+                new { command = "paysupport", description = "🆘 Help with payments" },
+                new { command = "help", description = "❓ Help" },
+            },
+            language_code = "en",
         }, ct);
         await PostAsync(http, baseUrl + "setMyDescription", new { description = Description }, ct);
         await PostAsync(http, baseUrl + "setMyShortDescription", new { short_description = ShortDescription }, ct);
