@@ -339,3 +339,12 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **102** ⚙️ → «🎯 Signal filter»: buy only / sell only / both.
 - **103** Same panel: market orders only / limit orders only / any.
 - **104** «📊 Market now» has a «🔔 Price alert» button.
+
+## Step 105–110 features (signal feedback, monthly report, reset, London-open note)
+
+- **105** Dashboard «آخرین سیگنال‌ها» shows for each signal how many members took / skipped it and its 👍 / 👎.
+- **106** On the 1st of each month (from 10:00, user's time) members get «🗓 Your month» with last month's own results (same switch as the weekly report).
+- **107** 📒 My trades shows how much of the user's signals are marked.
+- **108** ⚙️ → «♻️ Reset to default settings» (asks first; language, time zone, lots, alerts and journal stay).
+- **109** `/admin/signals.csv`: every real signal with levels, result, took/skipped and 👍/👎 (link in the dashboard).
+- **110** ⚙️ switch «🇬🇧 London-open note»: 15 minutes before 07:00 UTC on weekdays (off by default).

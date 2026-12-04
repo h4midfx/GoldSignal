@@ -345,7 +345,8 @@ public sealed class SubscriberBot(
         sb.AppendLine(L(lang, $"🌙 ساعت آرام (بی‌صدا): {MemberTools.QuietName(u.QuietFrom, u.QuietTo, lang)}", $"🌙 Quiet hours (no sound): {MemberTools.QuietName(u.QuietFrom, u.QuietTo, lang)}"));
         sb.AppendLine(L(lang, $"⏳ یادآوری نزدیک TP: {On(!u.ProgressOff)}", $"⏳ Close-to-TP reminders: {On(!u.ProgressOff)}"));
         sb.AppendLine(L(lang, $"🖼 عکس چارت با سیگنال: {On(!u.PhotoOff)}", $"🖼 Chart picture with signals: {On(!u.PhotoOff)}"));
-        sb.AppendLine(L(lang, $"📅 گزارش هفتگی من (یکشنبه): {On(!u.WeeklyOff)}", $"📅 My weekly report (Sunday): {On(!u.WeeklyOff)}"));
+        sb.AppendLine(L(lang, $"📅 گزارش هفتگی و ماهانهٔ من: {On(!u.WeeklyOff)}", $"📅 My weekly and monthly report: {On(!u.WeeklyOff)}"));
+        sb.AppendLine(L(lang, $"🇬🇧 خبر ۱۵ دقیقه قبل از باز شدن لندن: {On(u.SessionPing)}", $"🇬🇧 Note 15 min before London opens: {On(u.SessionPing)}"));
         if (lessonsLeft) sb.AppendLine(L(lang, $"📚 درس روزانه ({u.LessonsSent}/{Lessons.Count}): {On(!u.LessonsOff)}", $"📚 Daily lessons ({u.LessonsSent}/{Lessons.Count}): {On(!u.LessonsOff)}"));
         sb.Append(L(lang, "\nروی هر دکمه بزنید تا عوض شود.", "\nTap a button to change it."));
         var rows = new List<object[]>
@@ -374,10 +375,12 @@ public sealed class SubscriberBot(
             new { text = (u.PhotoOff ? "✅ " : "⛔ ") + L(lang, "عکس چارت", "Chart picture"), callback_data = "us:photo" },
             new { text = (u.WeeklyOff ? "✅ " : "⛔ ") + L(lang, "گزارش هفتگی", "Weekly report"), callback_data = "us:weekly" },
         ]);
+        rows.Add([new { text = (u.SessionPing ? "⛔ " : "✅ ") + L(lang, "🇬🇧 خبر باز شدن لندن", "🇬🇧 London-open note"), callback_data = "us:session" }]);
         if (hasGroup) rows.Add([new { text = L(lang, "👥 گروه اعضا", "👥 Members group"), callback_data = "us:group" }]);
         if (community.Length > 0) rows.Add([new { text = L(lang, "💬 گروه گفتگو", "💬 Community chat"), url = community }]);
         rows.Add([new { text = L(lang, $"🔔 هشدار قیمت ({u.Alerts.Count}/{MaxAlerts})", $"🔔 Price alerts ({u.Alerts.Count}/{MaxAlerts})"), callback_data = "us:alerts" }]);
         rows.Add([new { text = L(lang, "📘 استراتژی ما", "📘 Our strategy"), callback_data = "us:strategy" }, new { text = L(lang, "⏰ سیگنال بعدی", "⏰ Next signal"), callback_data = "us:next" }]);
+        rows.Add([new { text = L(lang, "♻️ برگرداندن تنظیمات پیش‌فرض", "♻️ Reset to default settings"), callback_data = "us:reset" }]);
         return (sb.ToString(), JsonSerializer.Serialize(new { inline_keyboard = rows }));
     }
 
@@ -635,6 +638,54 @@ public sealed class SubscriberBot(
             MemberTools.MaxChoices.Select(mx => (object)new { text = Mark(u.MaxPerDay == mx) + (mx == 0 ? "🔢 ∞" : $"🔢 {mx}"), callback_data = $"us:f:max:{mx}" }).ToArray(),
         };
         return JsonSerializer.Serialize(new { inline_keyboard = rows });
+    }
+
+    /// <summary>Phase 106: on the 1st of the month (from 10:00, user's time), last month's own results. Uses the weekly-report switch.</summary>
+    private async Task SendMonthlyReportsAsync(List<Subscriber> users, DateTime nowUtc, CancellationToken ct)
+    {
+        IReadOnlyList<Signal>? all = null;
+        foreach (var u in users.Where(u => !u.WeeklyOff && u.Journal.Count > 0))
+        {
+            using var zoneScope = settings.UseZone(u.TimeZone);
+            var local = settings.ToLocal(nowUtc);
+            if (local.Day != 1 || local.Hour < 10) continue;
+            var last = local.AddMonths(-1);
+            var key = last.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+            if (u.LastMonthlyFor == key) continue;
+            subs.Change(u.ChatId, s => s.LastMonthlyFor = key);
+            all ??= signals.GetAll();
+            var start = settings.DayStartUtc(nowUtc).AddDays(-DateTime.DaysInMonth(last.Year, last.Month));
+            var mine = all.Where(s => s.ClosedUtc < settings.DayStartUtc(nowUtc)).ToList();
+            if (MemberTools.WeekText(u, mine, users, start, u.Lang, month: true) is not { } text) continue;
+            await tg.SendToAsync(u.ChatId, text, ct, WithBack(JsonSerializer.Serialize(new
+            {
+                inline_keyboard = new[]
+                {
+                    new[] { new { text = L(u.Lang, "📒 معاملات من", "📒 My trades"), callback_data = "m:journal" } },
+                    new[] { new { text = L(u.Lang, "🔕 گزارش هفتگی و ماهانه را نمی‌خواهم", "🔕 No weekly or monthly reports"), callback_data = "us:weekly" } },
+                },
+            }), u.Lang), silent: true);
+            await Task.Delay(50, ct);
+        }
+    }
+
+    /// <summary>Phase 110: 15 minutes before London opens (07:00 UTC, weekdays), for members who turned it on.</summary>
+    private async Task SendSessionPingsAsync(List<Subscriber> users, DateTime nowUtc, CancellationToken ct)
+    {
+        if (nowUtc.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday) return;
+        var open = nowUtc.Date.AddHours(7);
+        if (nowUtc < open.AddMinutes(-16) || nowUtc >= open) return;
+        var day = nowUtc.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        foreach (var u in users.Where(u => u.SessionPing && u.LastSessionPingFor != day && u.HasAccess(nowUtc)))
+        {
+            subs.Change(u.ChatId, s => s.LastSessionPingFor = day);
+            using var zoneScope = settings.UseZone(u.TimeZone);
+            await tg.SendToAsync(u.ChatId, L(u.Lang,
+                    $"🇬🇧 <b>لندن تا ۱۵ دقیقهٔ دیگر باز می‌شود</b> ({settings.Time(open)}).\nپرتحرک‌ترین ساعت‌های طلا شروع می‌شود؛ بیشتر سیگنال‌ها در لندن و نیویورک می‌آیند. آماده باشید.",
+                    $"🇬🇧 <b>London opens in 15 minutes</b> ({settings.Time(open)}).\nGold's busiest hours start now; most signals come in London and New York. Be ready."), ct,
+                WithBack(JsonSerializer.Serialize(new { inline_keyboard = new[] { new[] { new { text = L(u.Lang, "📊 بازار الان", "📊 Market now"), callback_data = "m:market" } } } }), u.Lang));
+            await Task.Delay(50, ct);
+        }
     }
 
     /// <summary>Phase 96: 30 / 100 / 365 days with the bot → thank you + 1 free signal (or 1 VIP day for VIP members).</summary>
@@ -1008,6 +1059,14 @@ public sealed class SubscriberBot(
             await ShowAsync(chatId, FilterPanelText(filtered), WithBack(FilterButtons(filtered), filtered.Lang, "us:open"), ct);
             return what == "filter" ? "" : L(filtered.Lang, "ذخیره شد", "Saved");
         }
+        if (what == "reset")
+        {
+            await ShowAsync(chatId, L(before.Lang,
+                    "♻️ همهٔ سوئیچ‌ها، فیلتر سیگنال و ساعت آرام به حالت اول برمی‌گردند.\n<i>زبان، منطقهٔ زمانی، حجم لات، هشدارهای قیمت و معاملات ثبت‌شده‌تان عوض نمی‌شوند.</i>",
+                    "♻️ All switches, the signal filter and quiet hours go back to the start.\n<i>Your language, time zone, lot size, price alerts and journal stay as they are.</i>"),
+                WithBack(JsonSerializer.Serialize(new { inline_keyboard = new[] { new[] { new { text = L(before.Lang, "✅ بله، برگردان", "✅ Yes, reset"), callback_data = "us:resetyes" } } } }), before.Lang, "us:open"), ct);
+            return "";
+        }
         if (what == "quiet")
         {
             var choices = MemberTools.QuietChoices.Select((q, i) => new { text = MemberTools.QuietName(q.From, q.To, before.Lang), callback_data = $"us:quiet:{i}" })
@@ -1055,6 +1114,8 @@ public sealed class SubscriberBot(
                 case "progress": s.ProgressOff = !s.ProgressOff; break;
                 case "photo": s.PhotoOff = !s.PhotoOff; break;
                 case "weekly": s.WeeklyOff = !s.WeeklyOff; break;
+                case "session": s.SessionPing = !s.SessionPing; break;
+                case "resetyes": MemberTools.ResetSettings(s); break;
             }
         });
         if (sub is null) return "";
@@ -1720,6 +1781,8 @@ public sealed class SubscriberBot(
         var users = subs.All().Where(u => u.ChatId != AdminId && !u.Blocked && !u.Gone).ToList();
         await SendLessonsAsync(users, sales, nowUtc, ct); // also when everything is free
         await SendWeeklyReportsAsync(users, nowUtc, ct);
+        await SendMonthlyReportsAsync(users, nowUtc, ct);
+        await SendSessionPingsAsync(users, nowUtc, ct);
         if (subs.Sales.Loyalty) await SendLoyaltyAsync(users, nowUtc, ct);
         if (!sales.Enabled) return;
         if (sales.WinBack)

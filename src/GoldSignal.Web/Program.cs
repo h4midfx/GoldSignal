@@ -309,6 +309,8 @@ app.MapGet("/admin/users.csv", (SubscriberStore subs, IOptions<AppOptions> o) =>
     var adminId = long.TryParse(o.Value.TelegramChatId, out var id) ? id : 0;
     return CsvFile(AdminDashboard.UsersCsv(subs.All().Where(u => u.ChatId != adminId), DateTime.UtcNow), $"users-{DateTime.UtcNow:yyyy-MM-dd}.csv");
 });
+app.MapGet("/admin/signals.csv", (SignalStore store, SubscriberStore subs) =>
+    CsvFile(AdminDashboard.SignalsCsv(store.GetAll(), subs.All().ToList()), $"signals-{DateTime.UtcNow:yyyy-MM-dd}.csv"));
 app.MapGet("/admin/payments.csv", (SubscriberStore subs) =>
     CsvFile(AdminDashboard.PaymentsCsv(subs.Payments(), subs.All()), $"payments-{DateTime.UtcNow:yyyy-MM-dd}.csv"));
 // A subscriber's private page (the long random key is the only access check; same answer for wrong and blocked keys).

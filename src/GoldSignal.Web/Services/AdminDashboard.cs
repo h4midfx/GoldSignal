@@ -63,7 +63,7 @@ public static class AdminDashboard
         sb.Append("td,th{padding:7px 9px;border-bottom:1px solid #262a33;text-align:right}th{color:#9aa;font-weight:normal}");
         sb.Append(".pos{color:#66bb6a}.neg{color:#ef5350}a{color:#f5c542}nav a{margin-left:14px}</style></head><body>");
         sb.Append("<h1>👑 داشبورد مدیر GoldSignal</h1>");
-        sb.Append("<nav><a href=\"/\">چارت</a><a href=\"/admin/users\">کاربران</a><a href=\"/status.html\">وضعیت عمومی</a><a href=\"/track\">ثبت سیگنال‌ها</a><a href=\"/admin/users.csv\">⬇️ کاربران CSV</a><a href=\"/admin/payments.csv\">⬇️ پرداخت‌ها CSV</a></nav>");
+        sb.Append("<nav><a href=\"/\">چارت</a><a href=\"/admin/users\">کاربران</a><a href=\"/status.html\">وضعیت عمومی</a><a href=\"/track\">ثبت سیگنال‌ها</a><a href=\"/admin/users.csv\">⬇️ کاربران CSV</a><a href=\"/admin/payments.csv\">⬇️ پرداخت‌ها CSV</a><a href=\"/admin/signals.csv\">⬇️ سیگنال‌ها CSV</a></nav>");
 
         sb.Append("<h2>ربات</h2><div class=\"grid\">");
         sb.Append(Card("وضعیت", alive ? "✅ زنده" : "⛔ بررسی کنید",
@@ -92,12 +92,14 @@ public static class AdminDashboard
         sb.Append(Card("👍 نظر اعضا ۳۰ روز", votes == 0 ? "—" : $"{100.0 * d.ThumbsUp / votes:0}٪", $"👍 {d.ThumbsUp} · 👎 {d.ThumbsDown}", votes > 0 && d.ThumbsDown > d.ThumbsUp ? "warn" : ""));
         sb.Append("</div>");
 
-        sb.Append("<h2>آخرین سیگنال‌ها</h2><table><tr><th>#</th><th>بازار</th><th>جهت</th><th>ورود</th><th>SL</th><th>وضعیت</th><th>نتیجه</th><th>کاربران</th></tr>");
+        sb.Append("<h2>آخرین سیگنال‌ها</h2><table><tr><th>#</th><th>بازار</th><th>جهت</th><th>ورود</th><th>SL</th><th>وضعیت</th><th>نتیجه</th><th>کاربران</th><th>گرفتند / نگرفتند</th><th>👍 / 👎</th></tr>");
         foreach (var s in d.Recent)
         {
             var result = s.ResultR is { } r ? $"<span class=\"{(r >= 0 ? "pos" : "neg")}\">{R(r)}R</span>" : "—";
             sb.Append($"<tr><td>{s.Id}</td><td>{H(SignalTexts.Market(s))}</td><td>{(s.Side == Side.Buy ? "خرید" : "فروش")}</td><td>{P(s.Entry)}</td><td>{P(s.StopLoss)}</td>" +
-                      $"<td>{H(s.Status.ToString())}{(s.TpHit > 0 ? $" TP{s.TpHit}" : "")}</td><td>{result}</td><td>{s.SentTo.Count}</td></tr>");
+                      $"<td>{H(s.Status.ToString())}{(s.TpHit > 0 ? $" TP{s.TpHit}" : "")}</td><td>{result}</td><td>{s.SentTo.Count}</td>" +
+                      $"<td>{d.Users.Count(u => u.Journal.TryGetValue(s.Id, out var t) && t)} / {d.Users.Count(u => u.Journal.TryGetValue(s.Id, out var t) && !t)}</td>" +
+                      $"<td>{s.Ratings.Values.Count(v => v)} / {s.Ratings.Values.Count(v => !v)}</td></tr>");
         }
         sb.Append("</table>");
 
@@ -132,6 +134,17 @@ public static class AdminDashboard
         {
             u.ChatId, u.Name, u.Username, u.Lang, u.JoinedUtc, u.LastSeenUtc, u.Credits, u.VipUntilUtc, u.IsVip(nowUtc) ? "yes" : "no",
             u.StarsPaid, u.UsdPaid, u.SignalsReceived, u.ReferredBy, u.Blocked ? "yes" : "no", u.Gone ? "yes" : "no",
+        })));
+
+    /// <summary>Phase 109: every real signal with its levels and result.</summary>
+    public static string SignalsCsv(IEnumerable<Signal> signals, IReadOnlyList<Subscriber> users) => Csv(
+        new[] { new object?[] { "id", "created_utc", "market", "side", "order", "entry", "stop_loss", "tp1", "tp2", "tp3", "score", "status", "tp_hit", "result_r", "closed_utc", "close_reason", "sent_to", "took", "skipped", "thumbs_up", "thumbs_down" } }
+        .Concat(signals.Where(s => !s.IsDemo).OrderBy(s => s.Id).Select(s => new object?[]
+        {
+            s.Id, s.CreatedUtc, SignalTexts.Market(s), s.Side.ToString(), s.OrderType.ToString(), s.Entry, s.StopLoss, s.Tp1, s.Tp2, s.Tp3, s.Score,
+            s.Status.ToString(), s.TpHit, s.ResultR, s.ClosedUtc, s.CloseReason, s.SentTo.Count,
+            users.Count(u => u.Journal.TryGetValue(s.Id, out var t) && t), users.Count(u => u.Journal.TryGetValue(s.Id, out var t) && !t),
+            s.Ratings.Values.Count(v => v), s.Ratings.Values.Count(v => !v),
         })));
 
     public static string PaymentsCsv(IEnumerable<Payment> payments, IEnumerable<Subscriber> users)

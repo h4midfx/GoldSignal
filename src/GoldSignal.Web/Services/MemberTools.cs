@@ -68,6 +68,13 @@ public static class MemberTools
             sb.AppendLine(L(lang, $"❌ نگرفتم: {skipped.Count}" + (skippedClosed.Count > 0 ? $" (اگر می‌گرفتید: {R(skippedClosed.Sum(s => s.ResultR!.Value))})" : ""),
                                   $"❌ Skipped: {skipped.Count}" + (skippedClosed.Count > 0 ? $" (had you taken them: {R(skippedClosed.Sum(s => s.ResultR!.Value))})" : "")));
         if (unmarked > 0) sb.AppendLine(L(lang, $"❔ بدون علامت: {unmarked}", $"❔ Not marked: {unmarked}"));
+        var received = mine.Count(s => s.SentTo.Contains(u.ChatId));
+        if (received > 0)
+        {
+            var rate = 100 * (received - unmarked) / received; // Phase 107: how much of the journal is filled in
+            sb.AppendLine(L(lang, $"📝 ثبت‌شده: {rate}٪ از سیگنال‌هایتان" + (rate < 80 ? " — هر چه کامل‌تر، نتیجه دقیق‌تر" : " 👍"),
+                                  $"📝 Marked: {rate}% of your signals" + (rate < 80 ? " — the more you mark, the truer the result" : " 👍")));
+        }
         if (taken.Count > 0)
         {
             sb.AppendLine(L(lang, "\n<b>آخرین معاملات شما:</b>", "\n<b>Your last trades:</b>"));
@@ -120,6 +127,18 @@ public static class MemberTools
 
     public static readonly double[] AccountChoices = [100, 500, 1000, 5000, 10000, 50000];
     public static readonly double[] RiskChoices = [0.5, 1, 2];
+
+    // ---------------------------------------------------------------- Phase 108: reset settings
+
+    /// <summary>Switches, filters and quiet hours back to the defaults (language, zone, lots, alerts and journal stay).</summary>
+    public static void ResetSettings(Subscriber s)
+    {
+        s.CryptoOff = s.DailyCloseOff = s.MorningOff = s.PromosOff = s.LossStopOff = s.LessonsOff = s.AiNewsOff = false;
+        s.ProgressOff = s.PhotoOff = s.WeeklyOff = s.SessionPing = s.NewsSkip = false;
+        s.QuietFrom = s.QuietTo = null;
+        s.MinScore = s.MaxPerDay = 0;
+        s.OnlySide = s.OnlyOrder = null;
+    }
 
     // ---------------------------------------------------------------- Phase 98: FAQ
 
@@ -270,7 +289,7 @@ public static class MemberTools
     // ---------------------------------------------------------------- Phase 83: "your week"
 
     /// <summary>The Sunday summary of the trades the user marked «✅ I took it». Null when there were none.</summary>
-    public static string? WeekText(Subscriber u, IReadOnlyList<Signal> all, IEnumerable<Subscriber> everyone, DateTime fromUtc, string lang)
+    public static string? WeekText(Subscriber u, IReadOnlyList<Signal> all, IEnumerable<Subscriber> everyone, DateTime fromUtc, string lang, bool month = false)
     {
         var mine = all.Where(s => !s.IsDemo && s.Status == SignalStatus.Closed && s.ResultR is not null && s.ClosedUtc >= fromUtc
                                   && u.Journal.TryGetValue(s.Id, out var took) && took).ToList();
@@ -280,7 +299,7 @@ public static class MemberTools
         var total = mine.Sum(s => s.ResultR!.Value);
         var rank = Ranking(everyone, all, fromUtc);
         var place = rank.FindIndex(x => x.User.ChatId == u.ChatId) + 1;
-        var sb = new StringBuilder(L(lang, "📅 <b>هفتهٔ شما</b>\n\n", "📅 <b>Your week</b>\n\n"));
+        var sb = new StringBuilder(month ? L(lang, "🗓 <b>ماه شما</b>\n\n", "🗓 <b>Your month</b>\n\n") : L(lang, "📅 <b>هفتهٔ شما</b>\n\n", "📅 <b>Your week</b>\n\n"));
         sb.AppendLine(L(lang, $"معامله‌های بسته‌شده: <b>{mine.Count}</b> ({wins} برد، {losses} باخت)", $"Closed trades: <b>{mine.Count}</b> ({wins} won, {losses} lost)"));
         sb.AppendLine(L(lang, $"نتیجه: <b>{R(total)}</b>", $"Result: <b>{R(total)}</b>"));
         if (u.AccountSize is { } size)
@@ -288,9 +307,11 @@ public static class MemberTools
             var money = (total * u.RiskPercent / 100 * size).ToString("+0;-0;0", CultureInfo.InvariantCulture);
             sb.AppendLine(L(lang, $"💵 با ریسک {u.RiskPercent:0.##}٪ ≈ <b>{money} دالر</b>", $"💵 At {u.RiskPercent:0.##}% risk ≈ <b>${money}</b>"));
         }
-        if (place > 0) sb.AppendLine(L(lang, $"🏆 رتبهٔ شما در جدول هفته: <b>{place}</b> از {rank.Count}", $"🏆 Your place on the weekly board: <b>{place}</b> of {rank.Count}"));
+        if (place > 0 && !month) sb.AppendLine(L(lang, $"🏆 رتبهٔ شما در جدول هفته: <b>{place}</b> از {rank.Count}", $"🏆 Your place on the weekly board: <b>{place}</b> of {rank.Count}"));
+        if (month && place > 0) sb.AppendLine(L(lang, $"🏆 رتبهٔ شما در این ماه: <b>{place}</b> از {rank.Count}", $"🏆 Your place this month: <b>{place}</b> of {rank.Count}"));
         sb.Append(total >= 0 ? L(lang, "\nآفرین! با همین نظم ادامه دهید.", "\nWell done! Keep the same discipline.")
-                             : L(lang, "\nهفتهٔ سختی بود؛ ریسک را کوچک نگه دارید، هفتهٔ بعد فرصت تازه است.", "\nA hard week; keep the risk small, next week is a new chance."));
+                             : month ? L(lang, "\nماه سختی بود؛ ریسک را کوچک نگه دارید، ماه بعد فرصت تازه است.", "\nA hard month; keep the risk small, next month is a new chance.")
+                                     : L(lang, "\nهفتهٔ سختی بود؛ ریسک را کوچک نگه دارید، هفتهٔ بعد فرصت تازه است.", "\nA hard week; keep the risk small, next week is a new chance."));
         return sb.ToString();
     }
 

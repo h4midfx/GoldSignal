@@ -223,6 +223,11 @@ public sealed class Subscriber
     public string? OnlySide { get; set; }
     /// <summary>Phase 103: "market", "limit" or null (both).</summary>
     public string? OnlyOrder { get; set; }
+    /// <summary>Phase 106: the last month ("yyyy-MM") the monthly report was sent for.</summary>
+    public string? LastMonthlyFor { get; set; }
+    /// <summary>Phase 110: a note 15 minutes before London opens (off unless the user turns it on).</summary>
+    public bool SessionPing { get; set; }
+    public string? LastSessionPingFor { get; set; }
     /// <summary>Phase 96: the last loyalty milestone (days) the user was thanked for.</summary>
     public int LoyaltyDays { get; set; }
 
