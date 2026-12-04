@@ -360,3 +360,10 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 ## Step 116 (flaky internet)
 
 - **116** Telegram calls (sending, editing, button answers and polling) are tried up to 3 more times when the connection could not even be opened (SSL reset, connect timeout). Errors after the request may have reached Telegram are not repeated, so no double messages.
+
+## Step 117–120 features (open signals, connection report, months, what's new)
+
+- **117** «📌 Open signals» in the main menu and the market panel: each open signal the member received with entry, SL, TP1, and where price is now (R so far and distance to the next TP, or distance to a limit entry). The admin sees all.
+- **118** The daily admin report shows how often the Telegram connection dropped and was retried, and warns if calls failed even after 3 retries.
+- **119** «📊 My breakdown» adds results for the last three months.
+- **120** «🆕 What's new» lists open signals, my breakdown and streaks.

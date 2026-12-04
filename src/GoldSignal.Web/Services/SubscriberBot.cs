@@ -73,7 +73,7 @@ public sealed class SubscriberBot(
             inline_keyboard = new[]
             {
                 new[] { B("💎 خرید سیگنال", "💎 Buy signals", "buy"), B("👤 حساب من", "👤 My account", "me") },
-                new[] { B("📈 آخرین سیگنال", "📈 Last signal", "last"), B("⏰ سیگنال بعدی کی؟", "⏰ Next signal?", "next") },
+                new[] { B("📈 آخرین سیگنال", "📈 Last signal", "last"), B("📌 سیگنال‌های باز", "📌 Open signals", "open"), B("⏰ سیگنال بعدی کی؟", "⏰ Next signal?", "next") },
                 new[] { B("📊 بازار الان", "📊 Market now", "market"), B("📅 تقویم خبر", "📅 News calendar", "calendar") },
                 new[] { B("📜 تاریخچه", "📜 History", "history"), B("📊 نتیجهٔ واقعی", "📊 Real results", "record") },
                 new[] { B("📒 معاملات من", "📒 My trades", "journal"), B("📦 حجم لات من", "📦 My lot size", "lot") },
@@ -725,6 +725,9 @@ public sealed class SubscriberBot(
         if (ai.Enabled) sb.AppendLine($"🧠 AI امروز: {aiUsage.Calls} درخواست، {(aiUsage.TokensIn + aiUsage.TokensOut).ToString("N0", CultureInfo.InvariantCulture)} توکن");
         var (up, down) = MemberTools.Ratings(signals.GetRecent(50), since);
         if (up + down > 0) sb.AppendLine($"👍 {up} · 👎 {down} (نظر اعضا دربارهٔ سیگنال‌ها)");
+        var (retries, gaveUp) = ConnectRetryHandler.TakeStats(); // Phase 118
+        if (retries + gaveUp > 0)
+            sb.AppendLine($"🌐 اتصال تلگرام: {retries} بار قطع و دوباره وصل" + (gaveUp > 0 ? $"، {gaveUp} بار ناموفق ⚠️ (اینترنت/VPN را چک کنید)" : " ✅"));
         return sb.ToString().TrimEnd();
     }
 
@@ -856,6 +859,7 @@ public sealed class SubscriberBot(
             "journal" => MemberTools.JournalText(sub, signals.GetAll(), lang),
             "breakdown" => MemberTools.BreakdownText(sub, signals.GetAll(), lang),
             "market" => MarketNowText(lang),
+            "open" => MemberTools.OpenSignalsText(signals.GetOpen(), market.Candles.Count > 0 ? market.Candles[^1].Close : null, chatId, chatId == AdminId, lang),
             "calendar" => CalendarText(lang),
             "leaders" => MemberTools.LeaderboardText(subs.All().Where(u => u.ChatId != AdminId), signals.GetAll(), DateTime.UtcNow.AddDays(-7), chatId, lang),
             "invite" => await InviteAsync(sub, ct),
@@ -872,6 +876,10 @@ public sealed class SubscriberBot(
         if (item == "home") markup = MainMenu(lang, ai.Enabled);
         else if (item == "journal") markup = WithBack(LeadersButton(lang, ai.Enabled), lang);
         else if (item == "leaders") markup = WithBack(null, lang, "m:journal");
+        else if (item == "open") markup = WithBack(JsonSerializer.Serialize(new
+        {
+            inline_keyboard = new[] { new[] { new { text = L(lang, "🔄 تازه کردن", "🔄 Refresh"), callback_data = "m:open" } } },
+        }), lang, "m:market");
         else if (item == "breakdown") markup = WithBack(JsonSerializer.Serialize(new
         {
             inline_keyboard = new[] { new[] { new { text = L(lang, "🎯 فیلتر سیگنال", "🎯 Signal filter"), callback_data = "us:filter" } } },
@@ -908,7 +916,8 @@ public sealed class SubscriberBot(
             markup = WithBack(JsonSerializer.Serialize(new
             {
                 inline_keyboard = new[] { new[] { new { text = L(lang, "🔄 تازه کردن", "🔄 Refresh"), callback_data = "m:" + item },
-                                                  new { text = L(lang, "🔔 هشدار قیمت", "🔔 Price alert"), callback_data = "us:alerts" } } }
+                                                  new { text = L(lang, "🔔 هشدار قیمت", "🔔 Price alert"), callback_data = "us:alerts" } },
+                                         new[] { new { text = L(lang, "📌 سیگنال‌های باز", "📌 Open signals"), callback_data = "m:open" } } }
                     .Concat(ai.Enabled ? [new[] { new { text = L(lang, "🧠 تحلیل AI خبر مهم", "🧠 AI news analysis"), callback_data = "ai:news" } }] : []).ToArray(),
             }), lang);
         else if (item == "me" && myPage.LinkFor(chatId) is { } meLink && meLink.StartsWith("https://", StringComparison.OrdinalIgnoreCase))

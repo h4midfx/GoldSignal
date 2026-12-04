@@ -110,6 +110,46 @@ public static class MemberTools
         return (cur, curWin, best);
     }
 
+    // ---------------------------------------------------------------- Phase 117: open signals now
+
+    /// <summary>The bot's open signals this member received (the admin sees all), with where price is now.</summary>
+    public static string OpenSignalsText(IEnumerable<Signal> open, double? price, long chatId, bool admin, string lang)
+    {
+        static string P(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
+        var all = open.Where(s => !s.IsDemo && s.IsOpen).OrderBy(s => s.Id).ToList();
+        var mine = all.Where(s => admin || s.SentTo.Contains(chatId)).ToList();
+        var sb = new StringBuilder(L(lang, "📌 <b>سیگنال‌های باز</b>\n", "📌 <b>Open signals</b>\n"));
+        if (price is { } now) sb.AppendLine(L(lang, $"💰 قیمت الان: <b>{now.ToString("F2", CultureInfo.InvariantCulture)}</b>", $"💰 Price now: <b>{now.ToString("F2", CultureInfo.InvariantCulture)}</b>"));
+        if (mine.Count == 0)
+        {
+            sb.Append(all.Count == 0
+                ? L(lang, "\nالان سیگنال بازی نیست. سیگنال بعدی خودش برایتان می‌آید.", "\nNo open signals right now. The next one will come to you by itself.")
+                : L(lang, $"\nربات {all.Count} سیگنال باز دارد، ولی برای شما فرستاده نشده. با 💎 VIP همهٔ سیگنال‌ها را می‌گیرید.",
+                          $"\nThe bot has {all.Count} open signal(s), but they were not sent to you. With 💎 VIP you get every signal."));
+            return sb.ToString();
+        }
+        foreach (var s in mine)
+        {
+            var dir = s.Side == Side.Buy ? 1 : -1;
+            var risk = Math.Abs(s.Entry - s.StopLoss);
+            sb.AppendLine($"\n<b>#{s.Id} {Market(s)} {(s.Side == Side.Buy ? "🟢 BUY" : "🔴 SELL")}{(s.OrderType == OrderType.Limit ? " LIMIT" : "")}</b>");
+            sb.AppendLine($"Entry {P(s.Entry)} · SL {P(s.StopLoss)} · TP1 {P(s.Tp1)}");
+            if (price is not { } p) continue;
+            if (s.Status == SignalStatus.Pending)
+                sb.AppendLine(L(lang, $"⏳ منتظر ورود — {P(Math.Abs(p - s.Entry))} فاصله تا ورود", $"⏳ Waiting for entry — {P(Math.Abs(p - s.Entry))} away"));
+            else
+            {
+                var r = risk > 0 ? (p - s.Entry) * dir / risk : 0;
+                var next = s.TpHit switch { 0 => s.Tp1, 1 => s.Tp2, _ => s.Tp3 };
+                var hit = s.TpHit > 0 ? L(lang, $" · ✅ TP{s.TpHit} خورده", $" · ✅ TP{s.TpHit} hit") : "";
+                sb.AppendLine(L(lang, $"{(r >= 0 ? "🟢" : "🔴")} الان {R(Math.Round(r, 1))} · تا TP{Math.Min(s.TpHit + 1, 3)}: {P(Math.Abs(next - p))}{hit}",
+                                      $"{(r >= 0 ? "🟢" : "🔴")} now {R(Math.Round(r, 1))} · to TP{Math.Min(s.TpHit + 1, 3)}: {P(Math.Abs(next - p))}{hit}"));
+            }
+        }
+        sb.Append(L(lang, "\n<i>قیمت از منبع ربات است و ممکن است با بروکر شما کمی فرق کند.</i>", "\n<i>Price is from the bot's feed and can differ a little from your broker.</i>"));
+        return sb.ToString();
+    }
+
     // ---------------------------------------------------------------- Phases 112–115: my breakdown
 
     /// <summary>Phase 112: the session a signal was sent in (by UTC hour).</summary>
@@ -168,6 +208,16 @@ public static class MemberTools
             string Day(DayOfWeek d) => L(lang, fa.GetDayName(d), d.ToString());
             sb.AppendLine(L(lang, $"👍 بهترین روز: {Day(days[0].Day)} ({R(days[0].R)})", $"👍 Best day: {Day(days[0].Day)} ({R(days[0].R)})"));
             sb.AppendLine(L(lang, $"👎 ضعیف‌ترین روز: {Day(days[^1].Day)} ({R(days[^1].R)})", $"👎 Weakest day: {Day(days[^1].Day)} ({R(days[^1].R)})"));
+        }
+
+        // 119 last three months
+        var months = closed.GroupBy(s => { var d = s.TradeClosedUtc ?? s.CreatedUtc; return new DateTime(d.Year, d.Month, 1); })
+            .OrderByDescending(g => g.Key).Take(3).ToList();
+        if (months.Count >= 2)
+        {
+            sb.AppendLine(L(lang, "\n<b>🗓 ماه به ماه</b>", "\n<b>🗓 Month by month</b>"));
+            foreach (var g in months)
+                sb.AppendLine(Group(L(lang, g.Key.ToString("yyyy/MM", CultureInfo.InvariantCulture), g.Key.ToString("MMMM yyyy", CultureInfo.InvariantCulture)), g.ToList(), lang));
         }
 
         // 115 by score, with a hint for the filter
@@ -277,7 +327,10 @@ public static class MemberTools
         "🧠 «چرا این سیگنال؟»، تحلیل عکس چارت، نظر AI دربارهٔ معاملات شما\n" +
         "🏆 جدول هفته و 📅 گزارش هفتگی شما\n" +
         "🎁 خرید سیگنال هدیه برای دوستان\n" +
-        "👍👎 نظر دادن به سیگنال‌ها";
+        "👍👎 نظر دادن به سیگنال‌ها\n" +
+        "📌 «سیگنال‌های باز»: هر سیگنال باز الان چند R است\n" +
+        "📊 «تحلیل معاملات من»: بهترین سشن، روز و ماه شما\n" +
+        "🔥 برد و باخت پشت سر هم در «معاملات من»";
 
     public const string WhatsNewEn =
         "🆕 <b>What's new</b>\n\n" +
@@ -288,7 +341,10 @@ public static class MemberTools
         "🧠 «Why this signal?», chart screenshot analysis, AI review of your trades\n" +
         "🏆 Weekly leaderboard and 📅 your weekly report\n" +
         "🎁 Buy signals as a gift for friends\n" +
-        "👍👎 Rate the signals";
+        "👍👎 Rate the signals\n" +
+        "📌 «Open signals»: how many R each open signal is right now\n" +
+        "📊 «My breakdown»: your best session, day and month\n" +
+        "🔥 Win and loss streaks in «My trades»";
 
     // ---------------------------------------------------------------- Phase 96: loyalty
 
