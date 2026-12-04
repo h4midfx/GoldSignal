@@ -96,6 +96,19 @@ public static class MemberTools
         return sb.ToString();
     }
 
+    // ---------------------------------------------------------------- Phase 139: time in trade
+
+    /// <summary>"⏱ Time in trade: 3h 20m" for a closed signal that filled, else "".</summary>
+    public static string DurationLine(Signal s, string lang)
+    {
+        if (s.Status != SignalStatus.Closed || s.FilledUtc is not { } from || s.ClosedUtc is not { } to || to <= from) return "";
+        var d = to - from;
+        var text = d.TotalDays >= 1 ? $"{(int)d.TotalDays}" + L(lang, " روز ", "d ") + $"{d.Hours}" + L(lang, " ساعت", "h")
+                 : d.TotalHours >= 1 ? $"{(int)d.TotalHours}" + L(lang, " ساعت ", "h ") + $"{d.Minutes}" + L(lang, " دقیقه", "m")
+                 : $"{Math.Max(1, d.Minutes)}" + L(lang, " دقیقه", "m");
+        return L(lang, $"\n⏱ مدت معامله: {text}", $"\n⏱ Time in trade: {text}");
+    }
+
     // ---------------------------------------------------------------- Phases 132–134: BTC safety
 
     /// <summary>Phase 132: the share of the member's usual risk used for BTC signals.</summary>
@@ -263,6 +276,12 @@ public static class MemberTools
         sb.AppendLine(L(lang, "\n<b>↕️ خرید / فروش</b>", "\n<b>↕️ Buy / sell</b>"));
         foreach (var g in closed.GroupBy(s => s.Side).OrderBy(g => g.Key))
             sb.AppendLine(Group(g.Key == Side.Buy ? L(lang, "🟢 خرید", "🟢 Buy") : L(lang, "🔴 فروش", "🔴 Sell"), g.ToList(), lang));
+        if (closed.Any(IsCrypto))   // Phase 140
+        {
+            sb.AppendLine(L(lang, "\n<b>🌐 بازار</b>", "\n<b>🌐 Market</b>"));
+            foreach (var g in closed.GroupBy(IsCrypto).OrderBy(g => g.Key))
+                sb.AppendLine(Group(g.Key ? L(lang, "₿ بیت‌کوین", "₿ Bitcoin") : L(lang, "🟡 طلا", "🟡 Gold"), g.ToList(), lang));
+        }
         sb.AppendLine(L(lang, "\n<b>📋 نوع سفارش</b>", "\n<b>📋 Order type</b>"));
         foreach (var g in closed.GroupBy(s => s.OrderType).OrderBy(g => g.Key))
             sb.AppendLine(Group(g.Key == OrderType.Market ? L(lang, "⚡ مارکت", "⚡ Market") : L(lang, "⏳ لیمیت", "⏳ Limit"), g.ToList(), lang));
@@ -473,10 +492,14 @@ public static class MemberTools
     // ---------------------------------------------------------------- Phase 136: update note
 
     /// <summary>Change this (and the texts) with each update: every member gets the note once.</summary>
-    public const string UpdateVersion = "2026-12-04";
+    public const string UpdateVersion = "2026-12-04b";
 
     public const string UpdateNoteFa =
         "🆕 <b>ربات به‌روز شد! تازه‌ها:</b>\n\n" +
+        "🎁 در «👤 حساب من» می‌بینید چند سیگنال به شما برگشته است.\n" +
+        "⏱ پیام بسته شدن سیگنال حالا مدت معامله را هم می‌گوید.\n" +
+        "🌐 «📊 تحلیل معاملات من» طلا و بیت‌کوین را جدا نشان می‌دهد.\n\n" +
+        "<b>یادآوری از قبل:</b>\n" +
         "💎 <b>سیگنال فقط با سود حساب می‌شود:</b> اگر سیگنالی به TP1 نرسد، به حساب شما برمی‌گردد.\n" +
         "₿ <b>سیگنال بیت‌کوین (BTC/USD)</b> اضافه شد؛ با نصف ریسک همیشگی (خاموش کردن: ⚙️).\n" +
         "📌 «سیگنال‌های باز»: هر سیگنال باز الان چند R است و حجم شما\n" +
@@ -488,6 +511,10 @@ public static class MemberTools
 
     public const string UpdateNoteEn =
         "🆕 <b>The bot was updated! What's new:</b>\n\n" +
+        "🎁 «👤 My account» shows how many signals you got back.\n" +
+        "⏱ The close message of a signal now says how long the trade took.\n" +
+        "🌐 «📊 My breakdown» shows gold and Bitcoin apart.\n\n" +
+        "<b>Reminder:</b>\n" +
         "💎 <b>A signal only counts when it wins:</b> if it does not reach TP1, you get it back.\n" +
         "₿ <b>Bitcoin signals (BTC/USD)</b> are here, at half your usual risk (turn off: ⚙️).\n" +
         "📌 «Open signals»: how many R each open signal is now, and your size\n" +

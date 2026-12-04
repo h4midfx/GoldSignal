@@ -777,6 +777,9 @@ public sealed class SubscriberBot(
         if (ai.Enabled) sb.AppendLine($"🧠 AI امروز: {aiUsage.Calls} درخواست، {(aiUsage.TokensIn + aiUsage.TokensOut).ToString("N0", CultureInfo.InvariantCulture)} توکن");
         var (up, down) = MemberTools.Ratings(signals.GetRecent(50), since);
         if (up + down > 0) sb.AppendLine($"👍 {up} · 👎 {down} (نظر اعضا دربارهٔ سیگنال‌ها)");
+        var refundedToday = signals.GetRecent(100).Where(x => x.CreditsRefunded && (x.ClosedUtc ?? x.CreatedUtc) >= since).ToList(); // Phase 138
+        if (refundedToday.Count > 0)
+            sb.AppendLine($"🎁 سیگنال برگشتی (بدون TP یا باز نشد): {refundedToday.Sum(x => x.PaidBy.Count)} سیگنال از {refundedToday.Count} سیگنال");
         var goals = users.Where(u => u.MonthlyGoalR > 0).ToList(); // Phase 129
         if (goals.Count > 0)
             sb.AppendLine($"🎯 هدف ماهانه: {goals.Count} عضو · رسیده در این ماه: {goals.Count(u => u.LastGoalFor == nowUtc.ToString("yyyy-MM", CultureInfo.InvariantCulture))}");
@@ -1362,8 +1365,8 @@ public sealed class SubscriberBot(
     }
 
     private string Me(Subscriber s) => L(s.Lang,
-        $"👤 <b>حساب شما</b>\n{AccessLine(s)}\n📈 سیگنال‌های گرفته‌شده: {s.SignalsReceived}\n🗓 عضو از: {settings.Date(s.JoinedUtc)}\n{LotLine(s)}",
-        $"👤 <b>Your account</b>\n{AccessLine(s)}\n📈 Signals received: {s.SignalsReceived}\n🗓 Member since: {settings.Date(s.JoinedUtc)}\n{LotLine(s)}") +
+        $"👤 <b>حساب شما</b>\n{AccessLine(s)}\n📈 سیگنال‌های گرفته‌شده: {s.SignalsReceived}" + (s.SignalsRefunded > 0 ? $"\n🎁 سیگنال‌های برگشتی (بدون TP یا باز نشد): {s.SignalsRefunded}" : "") + $"\n🗓 عضو از: {settings.Date(s.JoinedUtc)}\n{LotLine(s)}",
+        $"👤 <b>Your account</b>\n{AccessLine(s)}\n📈 Signals received: {s.SignalsReceived}" + (s.SignalsRefunded > 0 ? $"\n🎁 Signals given back (no TP or not filled): {s.SignalsRefunded}" : "") + $"\n🗓 Member since: {settings.Date(s.JoinedUtc)}\n{LotLine(s)}") +
         (myPage.LinkFor(s.ChatId) is { } link
             ? L(s.Lang, $"\n\n🌐 <a href=\"{link}\">صفحهٔ شخصی من</a> (همهٔ سیگنال‌ها، نمودار، پراپ و ترید خودکار؛ لینک را به کسی ندهید)",
                         $"\n\n🌐 <a href=\"{link}\">My private page</a> (all signals, chart, prop and auto trade; do not share the link)")
@@ -2435,7 +2438,7 @@ public sealed class SubscriberBot(
             var share = signal.ResultR > 0.5 && botName is not null ? MemberTools.ShareUrl(signal, InviteLink(botName, chatId), lang) : null; // Phase 89
             var rate = signal.Status == SignalStatus.Closed && oldStatus != SignalStatus.Closed && signal.ResultR is not null
                        && subs.Get(chatId) is { } rater && !MemberTools.Skipped(rater, signal.Id) ? MemberTools.RateButtons(signal.Id, lang, share) : null;
-            await tg.SendToAsync(chatId, Update(signal, text, lang) + extra + note, ct, rate);
+            await tg.SendToAsync(chatId, Update(signal, text, lang) + MemberTools.DurationLine(signal, lang) + extra + note, ct, rate);
             await Task.Delay(50, ct);
         }
         return signal.CreditsRefunded && refunded.Count > 0;

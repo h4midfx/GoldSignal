@@ -146,6 +146,8 @@ public sealed class Subscriber
     /// <summary>The user blocked the bot (Telegram refused to deliver).</summary>
     public bool Gone { get; set; }
     public int SignalsReceived { get; set; }
+    /// <summary>Phase 137: signals given back so far (not filled, or no TP1).</summary>
+    public int SignalsRefunded { get; set; }
     public int StarsPaid { get; set; }
     public double UsdPaid { get; set; }
     /// <summary>The last time the user got the "out of signals" message, so it is not repeated for every signal.</summary>
@@ -337,6 +339,7 @@ public sealed class SubscriberStore
                 if (_data.Subscribers.FirstOrDefault(x => x.ChatId == id) is { } s)
                 {
                     s.Credits++;
+                    s.SignalsRefunded++;
                     done.Add(id);
                 }
             if (done.Count > 0) Save();

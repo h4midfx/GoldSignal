@@ -392,3 +392,11 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **134** BTC safety switch: after 5+ closed BTC signals with -4R or worse (last 10), BTC goes back to test mode by itself and the admin gets a message.
 - **135** «📊 Real results» shows gold and BTC results apart.
 - **136** After an update, every member gets one silent «🆕 The bot was updated» note (change `MemberTools.UpdateVersion` and the texts for the next update).
+
+## Step 137–141 features (given-back count, time in trade, gold vs BTC)
+
+- **137** «👤 My account» shows how many signals were given back (no TP1, or the limit never filled).
+- **138** The daily admin report shows how many signals were given back in the last 24 hours.
+- **139** When a filled signal closes, the update says how long the trade took (`⏱ Time in trade: 3h 20m`).
+- **140** «📊 My breakdown» splits results by market (gold / Bitcoin) once the member has BTC trades.
+- **141** A new update note (version `2026-12-04b`) tells members about these.
