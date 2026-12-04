@@ -375,3 +375,11 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **123** «📌 Open signals» shows the member's own lot size and money at risk for limit signals still waiting (when a lot size is set).
 - **124** Waiting limit signals show how long until they are cancelled if not filled.
 - **125** «🆕 What's new» mentions the monthly goal.
+
+## Step 126–130 features (goal note, mark earlier signals, 30-day board)
+
+- **126** When a member's taken trades reach their monthly goal, they get one «🎯🎉 You reached this month's goal» note (once per month, silent).
+- **127** «📝 Mark earlier signals» under «📒 My trades»: the newest 6 received signals not marked yet, each with ✅ / ❌ buttons, and «🔄 Show the next ones».
+- **128** The leaderboard has a switch between the last 7 days and the last 30 days.
+- **129** The daily admin report shows how many members set a monthly goal and how many reached it.
+- **130** «🆕 What's new» mentions these.

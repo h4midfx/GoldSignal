@@ -671,6 +671,25 @@ public sealed class SubscriberBot(
         }
     }
 
+    /// <summary>Phase 126: once a month, when a member's own monthly goal is reached.</summary>
+    private async Task SendGoalNotesAsync(List<Subscriber> users, DateTime nowUtc, CancellationToken ct)
+    {
+        var withGoal = users.Where(u => u.MonthlyGoalR > 0).ToList();
+        if (withGoal.Count == 0) return;
+        var all = signals.GetAll();
+        foreach (var u in withGoal)
+        {
+            if (MemberTools.GoalJustReached(u, all, nowUtc) is not { } key) continue;
+            subs.Change(u.ChatId, s => s.LastGoalFor = key);
+            await tg.SendToAsync(u.ChatId, L(u.Lang,
+                    $"🎯🎉 <b>به هدف این ماه رسیدید: +{u.MonthlyGoalR}R!</b>\nآفرین. حالا مهم‌ترین کار حفظ سود است: ریسک را بالا نبرید و با همان نظم ادامه دهید.",
+                    $"🎯🎉 <b>You reached this month's goal: +{u.MonthlyGoalR}R!</b>\nWell done. Now the main job is keeping it: don't raise your risk, keep the same discipline."), ct,
+                WithBack(JsonSerializer.Serialize(new { inline_keyboard = new[] { new[] { new { text = L(u.Lang, "📒 معاملات من", "📒 My trades"), callback_data = "m:journal" } } } }), u.Lang),
+                silent: true);
+            await Task.Delay(50, ct);
+        }
+    }
+
     /// <summary>Phase 110: 15 minutes before London opens (07:00 UTC, weekdays), for members who turned it on.</summary>
     private async Task SendSessionPingsAsync(List<Subscriber> users, DateTime nowUtc, CancellationToken ct)
     {
@@ -727,6 +746,9 @@ public sealed class SubscriberBot(
         if (ai.Enabled) sb.AppendLine($"🧠 AI امروز: {aiUsage.Calls} درخواست، {(aiUsage.TokensIn + aiUsage.TokensOut).ToString("N0", CultureInfo.InvariantCulture)} توکن");
         var (up, down) = MemberTools.Ratings(signals.GetRecent(50), since);
         if (up + down > 0) sb.AppendLine($"👍 {up} · 👎 {down} (نظر اعضا دربارهٔ سیگنال‌ها)");
+        var goals = users.Where(u => u.MonthlyGoalR > 0).ToList(); // Phase 129
+        if (goals.Count > 0)
+            sb.AppendLine($"🎯 هدف ماهانه: {goals.Count} عضو · رسیده در این ماه: {goals.Count(u => u.LastGoalFor == nowUtc.ToString("yyyy-MM", CultureInfo.InvariantCulture))}");
         var (retries, gaveUp) = ConnectRetryHandler.TakeStats(); // Phase 118
         if (retries + gaveUp > 0)
             sb.AppendLine($"🌐 اتصال تلگرام: {retries} بار قطع و دوباره وصل" + (gaveUp > 0 ? $"، {gaveUp} بار ناموفق ⚠️ (اینترنت/VPN را چک کنید)" : " ✅"));
@@ -860,6 +882,8 @@ public sealed class SubscriberBot(
             "record" => Score(lang),
             "journal" => MemberTools.JournalText(sub, signals.GetAll(), lang),
             "breakdown" => MemberTools.BreakdownText(sub, signals.GetAll(), lang),
+            "unmarked" => MemberTools.UnmarkedPanel(sub, signals.GetAll(), lang).Text,
+            "leadersm" => MemberTools.LeaderboardText(subs.All().Where(u => u.ChatId != AdminId), signals.GetAll(), DateTime.UtcNow.AddDays(-30), chatId, lang, month: true),
             "market" => MarketNowText(lang),
             "open" => MemberTools.OpenSignalsText(signals.GetOpen(), market.Candles.Count > 0 ? market.Candles[^1].Close : null, chatId, chatId == AdminId, lang, sub),
             "calendar" => CalendarText(lang),
@@ -877,7 +901,13 @@ public sealed class SubscriberBot(
         if (text is null) return "";
         if (item == "home") markup = MainMenu(lang, ai.Enabled);
         else if (item == "journal") markup = WithBack(LeadersButton(lang, ai.Enabled), lang);
-        else if (item == "leaders") markup = WithBack(null, lang, "m:journal");
+        else if (item is "leaders" or "leadersm") markup = WithBack(JsonSerializer.Serialize(new
+        {
+            inline_keyboard = new[] { new[] { item == "leaders"
+                ? new { text = L(lang, "🗓 جدول ۳۰ روز", "🗓 30-day board"), callback_data = "m:leadersm" }
+                : new { text = L(lang, "🏆 جدول ۷ روز", "🏆 7-day board"), callback_data = "m:leaders" } } },
+        }), lang, "m:journal");
+        else if (item == "unmarked") markup = WithBack(MemberTools.UnmarkedPanel(sub, signals.GetAll(), lang).Markup, lang, "m:journal");
         else if (item == "open") markup = WithBack(JsonSerializer.Serialize(new
         {
             inline_keyboard = new[] { new[] { new { text = L(lang, "🔄 تازه کردن", "🔄 Refresh"), callback_data = "m:open" } } },
@@ -934,7 +964,8 @@ public sealed class SubscriberBot(
     private static string LeadersButton(string lang, bool ai = false) => JsonSerializer.Serialize(new
     {
         inline_keyboard = new[] { new[] { new { text = L(lang, "🏆 جدول هفته", "🏆 Weekly leaderboard"), callback_data = "m:leaders" },
-                                          new { text = L(lang, "📊 تحلیل معاملات من", "📊 My breakdown"), callback_data = "m:breakdown" } } }
+                                          new { text = L(lang, "📊 تحلیل معاملات من", "📊 My breakdown"), callback_data = "m:breakdown" } },
+                                  new[] { new { text = L(lang, "📝 علامت زدن سیگنال‌های قبلی", "📝 Mark earlier signals"), callback_data = "m:unmarked" } } }
             .Concat(ai ? [new[] { new { text = L(lang, "🧠 نظر AI دربارهٔ معاملات من", "🧠 AI review of my trades"), callback_data = "ai:review" } }] : []).ToArray(),
     });
 
@@ -1801,6 +1832,7 @@ public sealed class SubscriberBot(
         await SendWeeklyReportsAsync(users, nowUtc, ct);
         await SendMonthlyReportsAsync(users, nowUtc, ct);
         await SendSessionPingsAsync(users, nowUtc, ct);
+        await SendGoalNotesAsync(users, nowUtc, ct);
         if (subs.Sales.Loyalty) await SendLoyaltyAsync(users, nowUtc, ct);
         if (!sales.Enabled) return;
         if (sales.WinBack)

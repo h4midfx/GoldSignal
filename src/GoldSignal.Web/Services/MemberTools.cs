@@ -96,6 +96,36 @@ public static class MemberTools
         return sb.ToString();
     }
 
+    // ---------------------------------------------------------------- Phase 127: mark old signals
+
+    /// <summary>The newest signals this member received but did not mark yet.</summary>
+    public static List<Signal> Unmarked(Subscriber u, IReadOnlyList<Signal> all, int max = 6) =>
+        all.Where(s => !s.IsDemo && s.SentTo.Contains(u.ChatId) && !u.Journal.ContainsKey(s.Id)).OrderByDescending(s => s.Id).Take(max).ToList();
+
+    public static (string Text, string Markup) UnmarkedPanel(Subscriber u, IReadOnlyList<Signal> all, string lang)
+    {
+        var list = Unmarked(u, all);
+        var sb = new StringBuilder(L(lang, "📝 <b>سیگنال‌های بدون علامت</b>\n\n", "📝 <b>Signals not marked yet</b>\n\n"));
+        var rows = new List<object[]>();
+        if (list.Count == 0) sb.Append(L(lang, "همه را علامت زده‌اید 👍", "You have marked them all 👍"));
+        else
+        {
+            sb.AppendLine(L(lang, "برای هر سیگنال بزنید: گرفتید یا نه؟ نتیجهٔ «معاملات من» دقیق‌تر می‌شود.",
+                                  "For each signal tap: did you take it? It makes «My trades» more exact."));
+            foreach (var s in list)
+            {
+                var result = s.Status == SignalStatus.Closed && s.ResultR is { } r ? R(r) : s.IsOpen ? L(lang, "باز", "open") : L(lang, "فعال نشد", "not filled");
+                sb.AppendLine($"#{s.Id} {Market(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")} — {result}");
+                rows.Add([
+                    new { text = $"#{s.Id} " + L(lang, "✅ گرفتم", "✅ Took"), callback_data = $"uj:t:{s.Id}" },
+                    new { text = $"#{s.Id} " + L(lang, "❌ نگرفتم", "❌ Skipped"), callback_data = $"uj:s:{s.Id}" },
+                ]);
+            }
+            rows.Add([new { text = L(lang, "🔄 بعدی‌ها", "🔄 Show the next ones"), callback_data = "m:unmarked" }]);
+        }
+        return (sb.ToString(), System.Text.Json.JsonSerializer.Serialize(new { inline_keyboard = rows }));
+    }
+
     // ---------------------------------------------------------------- Phase 111: streaks
 
     /// <summary>Current streak (length, is it a win streak) and the best win streak, oldest to newest by close time. Breakeven trades are ignored.</summary>
@@ -310,6 +340,21 @@ public static class MemberTools
     /// <summary>The next choice when the goal button is tapped (0 → 5 → 10 → 20 → 0).</summary>
     public static int NextGoal(int goal) => GoalChoices[(Array.IndexOf(GoalChoices, goal) + 1) % GoalChoices.Length];
 
+    /// <summary>R of the member's taken trades closed in [from, to).</summary>
+    public static double TakenR(Subscriber u, IReadOnlyList<Signal> all, DateTime fromUtc, DateTime toUtc) =>
+        all.Where(s => !s.IsDemo && u.Journal.TryGetValue(s.Id, out var t) && t && s.Status == SignalStatus.Closed && s.ResultR is not null
+                       && (s.TradeClosedUtc ?? s.CreatedUtc) >= fromUtc && (s.TradeClosedUtc ?? s.CreatedUtc) < toUtc).Sum(s => s.ResultR!.Value);
+
+    /// <summary>Phase 126: the month key ("yyyy-MM") when this month's goal is reached and not yet celebrated, else null.</summary>
+    public static string? GoalJustReached(Subscriber u, IReadOnlyList<Signal> all, DateTime nowUtc)
+    {
+        if (u.MonthlyGoalR <= 0) return null;
+        var key = nowUtc.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+        if (u.LastGoalFor == key) return null;
+        var start = new DateTime(nowUtc.Year, nowUtc.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        return TakenR(u, all, start, start.AddMonths(1)) >= u.MonthlyGoalR ? key : null;
+    }
+
     /// <summary>A 10-cell bar: ▰▰▰▱▱▱▱▱▱▱.</summary>
     public static string Bar(double part)
     {
@@ -321,8 +366,7 @@ public static class MemberTools
     public static string? GoalLine(Subscriber u, IReadOnlyList<Signal> all, DateTime fromUtc, DateTime toUtc, string lang)
     {
         if (u.MonthlyGoalR <= 0) return null;
-        var r = all.Where(s => !s.IsDemo && u.Journal.TryGetValue(s.Id, out var t) && t && s.Status == SignalStatus.Closed && s.ResultR is not null
-                               && (s.TradeClosedUtc ?? s.CreatedUtc) >= fromUtc && (s.TradeClosedUtc ?? s.CreatedUtc) < toUtc).Sum(s => s.ResultR!.Value);
+        var r = TakenR(u, all, fromUtc, toUtc);
         var pct = (int)Math.Round(100 * Math.Max(r, 0) / u.MonthlyGoalR);
         var done = r >= u.MonthlyGoalR;
         return L(lang, $"🎯 هدف ماه: {R(r)} از +{u.MonthlyGoalR}R {Bar(r / u.MonthlyGoalR)} {pct}٪" + (done ? " ✅ رسیدید!" : ""),
@@ -371,7 +415,8 @@ public static class MemberTools
         "📌 «سیگنال‌های باز»: هر سیگنال باز الان چند R است\n" +
         "📊 «تحلیل معاملات من»: بهترین سشن، روز و ماه شما\n" +
         "🔥 برد و باخت پشت سر هم در «معاملات من»\n" +
-        "🎯 هدف ماهانه (در ⚙️ تنظیمات) با نوار پیشرفت";
+        "🎯 هدف ماهانه (در ⚙️ تنظیمات) با نوار پیشرفت و پیام تبریک\n" +
+        "📝 علامت زدن سیگنال‌های قبلی و 🗓 جدول ۳۰ روز";
 
     public const string WhatsNewEn =
         "🆕 <b>What's new</b>\n\n" +
@@ -386,7 +431,8 @@ public static class MemberTools
         "📌 «Open signals»: how many R each open signal is right now\n" +
         "📊 «My breakdown»: your best session, day and month\n" +
         "🔥 Win and loss streaks in «My trades»\n" +
-        "🎯 A monthly goal (in ⚙️ Settings) with a progress bar";
+        "🎯 A monthly goal (in ⚙️ Settings) with a progress bar and a well-done note\n" +
+        "📝 Mark earlier signals and the 🗓 30-day leaderboard";
 
     // ---------------------------------------------------------------- Phase 96: loyalty
 
@@ -535,16 +581,19 @@ public static class MemberTools
             .OrderByDescending(x => x.R).ThenByDescending(x => x.Trades).ToList();
     }
 
-    public static string LeaderboardText(IEnumerable<Subscriber> users, IEnumerable<Signal> all, DateTime fromUtc, long viewer, string lang)
+    public static string LeaderboardText(IEnumerable<Subscriber> users, IEnumerable<Signal> all, DateTime fromUtc, long viewer, string lang, bool month = false)
     {
         var rank = Ranking(users, all, fromUtc);
-        var sb = new StringBuilder(L(lang, "🏆 <b>جدول ۷ روز گذشته</b>\n", "🏆 <b>Last 7 days leaderboard</b>\n"));
+        var sb = new StringBuilder(month ? L(lang, "🗓 <b>جدول ۳۰ روز گذشته</b>\n", "🗓 <b>Last 30 days leaderboard</b>\n")
+                                         : L(lang, "🏆 <b>جدول ۷ روز گذشته</b>\n", "🏆 <b>Last 7 days leaderboard</b>\n"));
         sb.AppendLine(L(lang, "<i>فقط معامله‌هایی که با «✅ گرفتم» ثبت شده‌اند؛ نام‌ها نیمه‌پنهان.</i>\n",
                               "<i>Only trades marked «✅ I took it»; names are partly hidden.</i>\n"));
         if (rank.Count == 0)
         {
-            sb.AppendLine(L(lang, "هنوز کسی این هفته معامله‌ای ثبت نکرده. زیر سیگنال‌ها «✅ گرفتم» را بزنید تا در جدول باشید.",
-                                  "Nobody has marked a closed trade this week yet. Tap «✅ I took it» under signals to be on the board."));
+            sb.AppendLine(month ? L(lang, "هنوز کسی در ۳۰ روز گذشته معامله‌ای ثبت نکرده. زیر سیگنال‌ها «✅ گرفتم» را بزنید تا در جدول باشید.",
+                                          "Nobody has marked a closed trade in the last 30 days. Tap «✅ I took it» under signals to be on the board.")
+                                : L(lang, "هنوز کسی این هفته معامله‌ای ثبت نکرده. زیر سیگنال‌ها «✅ گرفتم» را بزنید تا در جدول باشید.",
+                                          "Nobody has marked a closed trade this week yet. Tap «✅ I took it» under signals to be on the board."));
             return sb.ToString();
         }
         string[] medals = ["🥇", "🥈", "🥉"];
@@ -556,7 +605,8 @@ public static class MemberTools
         }
         var mine = rank.FindIndex(x => x.User.ChatId == viewer);
         if (mine >= 10) sb.AppendLine($"…\n{mine + 1}. {Mask(rank[mine].User)} — <b>{R(rank[mine].R)}</b> ({rank[mine].Trades})" + L(lang, " ← شما", " ← you"));
-        else if (mine < 0) sb.AppendLine(L(lang, "\nشما این هفته معامله‌ای ثبت نکرده‌اید.", "\nYou have no marked trades this week."));
+        else if (mine < 0) sb.AppendLine(month ? L(lang, "\nشما در ۳۰ روز گذشته معامله‌ای ثبت نکرده‌اید.", "\nYou have no marked trades in the last 30 days.")
+                                               : L(lang, "\nشما این هفته معامله‌ای ثبت نکرده‌اید.", "\nYou have no marked trades this week."));
         return sb.ToString();
     }
 
