@@ -78,6 +78,10 @@ public sealed class Signal
     public bool RefundDue => !CreditsRefunded && PaidBy.Count > 0 && FilledUtc is null &&
                              Status is SignalStatus.Expired or SignalStatus.Cancelled;
 
+    /// <summary>Phase 131: it filled but ended (SL, breakeven, cancel) without reaching TP1: the paid signals go back.</summary>
+    public bool NoTpRefundDue => !CreditsRefunded && PaidBy.Count > 0 && FilledUtc is not null && TpHit == 0 &&
+                                 Status is SignalStatus.Closed or SignalStatus.Cancelled or SignalStatus.Expired;
+
     public bool IsOpen => Status is SignalStatus.Pending or SignalStatus.Active;
 
     /// <summary>The result that counts for the trader's money: their own close if given, else the bot's.</summary>

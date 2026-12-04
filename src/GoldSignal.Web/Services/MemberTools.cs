@@ -96,6 +96,38 @@ public static class MemberTools
         return sb.ToString();
     }
 
+    // ---------------------------------------------------------------- Phases 132–134: BTC safety
+
+    /// <summary>Phase 132: the share of the member's usual risk used for BTC signals.</summary>
+    public const double CryptoRiskFactor = 0.5;
+
+    /// <summary>Phase 133: shown under every BTC signal.</summary>
+    public static string NewMarketNote(string lang) => L(lang,
+        "\n\n🆕 <b>بیت‌کوین در ربات تازه است.</b> حجم بالا با نصف ریسک همیشگی شما حساب شده؛ تا وقتی سابقهٔ BTC ساخته شود، کم‌ریسک بمانید.",
+        "\n\n🆕 <b>Bitcoin is new in the bot.</b> The size above uses half your usual risk; stay small until BTC has a track record.");
+
+    /// <summary>Phase 134: BTC goes back to test mode after a bad start: at least 5 closed BTC signals and -4R or worse.</summary>
+    public static bool CryptoGuardTrips(IEnumerable<Signal> all, out int trades, out double r)
+    {
+        var closed = all.Where(s => !s.IsDemo && IsCrypto(s) && s.Status == SignalStatus.Closed && s.ResultR is not null)
+            .OrderByDescending(s => s.Id).Take(10).ToList();
+        trades = closed.Count;
+        r = closed.Sum(s => s.ResultR!.Value);
+        return trades >= 5 && r <= -4;
+    }
+
+    /// <summary>Phase 135: the bot's results for one kind of market (gold / BTC).</summary>
+    public static string MarketScoreLine(IEnumerable<Signal> all, bool crypto, string lang)
+    {
+        var closed = all.Where(s => !s.IsDemo && IsCrypto(s) == crypto && s.Status == SignalStatus.Closed && s.ResultR is not null).ToList();
+        var name = crypto ? L(lang, "₿ بیت‌کوین", "₿ Bitcoin") : L(lang, "🟡 طلا", "🟡 Gold");
+        if (closed.Count == 0) return L(lang, $"{name}: هنوز معاملهٔ بسته‌شده ندارد", $"{name}: no closed trades yet");
+        var wins = closed.Count(s => s.ResultR > 0.05);
+        var decided = closed.Count(s => Math.Abs(s.ResultR!.Value) > 0.05);
+        return L(lang, $"{name}: <b>{R(closed.Sum(s => s.ResultR!.Value))}</b> ({closed.Count} معامله، {(decided > 0 ? 100 * wins / decided : 0)}٪ برد)",
+                       $"{name}: <b>{R(closed.Sum(s => s.ResultR!.Value))}</b> ({closed.Count} trades, {(decided > 0 ? 100 * wins / decided : 0)}% won)");
+    }
+
     // ---------------------------------------------------------------- Phase 127: mark old signals
 
     /// <summary>The newest signals this member received but did not mark yet.</summary>
@@ -415,6 +447,8 @@ public static class MemberTools
         "📌 «سیگنال‌های باز»: هر سیگنال باز الان چند R است\n" +
         "📊 «تحلیل معاملات من»: بهترین سشن، روز و ماه شما\n" +
         "🔥 برد و باخت پشت سر هم در «معاملات من»\n" +
+        "💎 سیگنال فقط وقتی به TP1 برسد حساب می‌شود\n" +
+        "₿ سیگنال بیت‌کوین با نصف ریسک\n" +
         "🎯 هدف ماهانه (در ⚙️ تنظیمات) با نوار پیشرفت و پیام تبریک\n" +
         "📝 علامت زدن سیگنال‌های قبلی و 🗓 جدول ۳۰ روز";
 
@@ -431,8 +465,37 @@ public static class MemberTools
         "📌 «Open signals»: how many R each open signal is right now\n" +
         "📊 «My breakdown»: your best session, day and month\n" +
         "🔥 Win and loss streaks in «My trades»\n" +
+        "💎 A signal only counts when it reaches TP1\n" +
+        "₿ Bitcoin signals at half risk\n" +
         "🎯 A monthly goal (in ⚙️ Settings) with a progress bar and a well-done note\n" +
         "📝 Mark earlier signals and the 🗓 30-day leaderboard";
+
+    // ---------------------------------------------------------------- Phase 136: update note
+
+    /// <summary>Change this (and the texts) with each update: every member gets the note once.</summary>
+    public const string UpdateVersion = "2026-12-04";
+
+    public const string UpdateNoteFa =
+        "🆕 <b>ربات به‌روز شد! تازه‌ها:</b>\n\n" +
+        "💎 <b>سیگنال فقط با سود حساب می‌شود:</b> اگر سیگنالی به TP1 نرسد، به حساب شما برمی‌گردد.\n" +
+        "₿ <b>سیگنال بیت‌کوین (BTC/USD)</b> اضافه شد؛ با نصف ریسک همیشگی (خاموش کردن: ⚙️).\n" +
+        "📌 «سیگنال‌های باز»: هر سیگنال باز الان چند R است و حجم شما\n" +
+        "📊 «تحلیل معاملات من»: بهترین سشن، روز و ماه شما\n" +
+        "🎯 هدف ماهانه با نوار پیشرفت (⚙️ تنظیمات)\n" +
+        "📝 علامت زدن سیگنال‌های قبلی و 🗓 جدول ۳۰ روز\n" +
+        "🔥 برد و باخت پشت سر هم در «معاملات من»\n" +
+        "⚡ دکمه‌ها با اینترنت ضعیف هم بهتر کار می‌کنند.";
+
+    public const string UpdateNoteEn =
+        "🆕 <b>The bot was updated! What's new:</b>\n\n" +
+        "💎 <b>A signal only counts when it wins:</b> if it does not reach TP1, you get it back.\n" +
+        "₿ <b>Bitcoin signals (BTC/USD)</b> are here, at half your usual risk (turn off: ⚙️).\n" +
+        "📌 «Open signals»: how many R each open signal is now, and your size\n" +
+        "📊 «My breakdown»: your best session, day and month\n" +
+        "🎯 A monthly goal with a progress bar (⚙️ Settings)\n" +
+        "📝 Mark earlier signals and the 🗓 30-day leaderboard\n" +
+        "🔥 Win and loss streaks in «My trades»\n" +
+        "⚡ Buttons work better on a weak connection.";
 
     // ---------------------------------------------------------------- Phase 96: loyalty
 

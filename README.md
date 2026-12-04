@@ -383,3 +383,12 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **128** The leaderboard has a switch between the last 7 days and the last 30 days.
 - **129** The daily admin report shows how many members set a monthly goal and how many reached it.
 - **130** «🆕 What's new» mentions these.
+
+## Step 131–136 features (pay only on TP, BTC safety, update note)
+
+- **131** A signal paid from a member's balance counts only when it reaches TP1. If it fills but ends at SL, breakeven or is cancelled before TP1, the signal is given back and the member is told in the update message. New signals say so under them. Admin switch: `/sales paytp on|off` (on by default). The old rule (limit never filled → given back) stays.
+- **132** BTC signals use half the member's usual risk for the shown size (`MemberTools.CryptoRiskFactor`).
+- **133** Every BTC signal has a note that Bitcoin is new in the bot.
+- **134** BTC safety switch: after 5+ closed BTC signals with -4R or worse (last 10), BTC goes back to test mode by itself and the admin gets a message.
+- **135** «📊 Real results» shows gold and BTC results apart.
+- **136** After an update, every member gets one silent «🆕 The bot was updated» note (change `MemberTools.UpdateVersion` and the texts for the next update).

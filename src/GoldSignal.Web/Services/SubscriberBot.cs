@@ -671,6 +671,37 @@ public sealed class SubscriberBot(
         }
     }
 
+    /// <summary>Phase 134: BTC back to test mode after a bad start; the admin is told.</summary>
+    private async Task CryptoGuardAsync(CancellationToken ct)
+    {
+        var live = settings.LiveMarkets.Where(m => BotSettings.CryptoChoices.Contains(m, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (live.Count == 0 || !MemberTools.CryptoGuardTrips(signals.GetRecent(200), out var trades, out var r)) return;
+        foreach (var m in live) settings.SetLive(m, false);
+        log.LogWarning("Crypto guard: {Markets} back to test mode after {Trades} trades, {R}R", string.Join(",", live), trades, r);
+        await tg.SendToAsync(AdminId, $"🛡 <b>{string.Join(", ", live)} خودکار به حالت آزمایشی برگشت</b>\nآخرین {trades} سیگنال بسته‌شده: {r.ToString("+0.#;-0.#", CultureInfo.InvariantCulture)}R. " +
+            "دیگر سیگنال BTC برای اعضا فرستاده نمی‌شود. برای روشن کردن دوباره: «بیشتر» → «🌑 BTC و بازار سایه‌ای».", ct);
+    }
+
+    /// <summary>Phase 136: once per bot update, tell every member what is new (silent).</summary>
+    private async Task SendUpdateNoteAsync(DateTime nowUtc, CancellationToken ct)
+    {
+        if (!settings.TryClaimUpdateNote(MemberTools.UpdateVersion)) return;
+        var users = subs.All().Where(u => !u.Blocked && !u.Gone).ToList();
+        log.LogInformation("Update note {Version} to {Count} members", MemberTools.UpdateVersion, users.Count);
+        foreach (var u in users)
+        {
+            await tg.SendToAsync(u.ChatId, L(u.Lang, MemberTools.UpdateNoteFa, MemberTools.UpdateNoteEn), ct, WithBack(JsonSerializer.Serialize(new
+            {
+                inline_keyboard = new[]
+                {
+                    new[] { new { text = L(u.Lang, "📌 سیگنال‌های باز", "📌 Open signals"), callback_data = "m:open" },
+                            new { text = L(u.Lang, "📒 معاملات من", "📒 My trades"), callback_data = "m:journal" } },
+                },
+            }), u.Lang), silent: true);
+            await Task.Delay(60, ct);
+        }
+    }
+
     /// <summary>Phase 126: once a month, when a member's own monthly goal is reached.</summary>
     private async Task SendGoalNotesAsync(List<Subscriber> users, DateTime nowUtc, CancellationToken ct)
     {
@@ -1354,7 +1385,8 @@ public sealed class SubscriberBot(
     public static (double? Lots, double? Risk) PersonalLots(Subscriber s, Signal signal, double? riskPct = null)
     {
         if (s.AccountSize is not { } size || size <= 0) return (null, null);
-        var risk = Math.Round(size * (riskPct ?? s.RiskPercent) / 100, 2);
+        // Phase 132: BTC is new in the bot: half the member's usual risk until it has a track record.
+        var risk = Math.Round(size * (riskPct ?? s.RiskPercent * (IsCrypto(signal) ? MemberTools.CryptoRiskFactor : 1)) / 100, 2);
         return (RiskRules.Lots(risk, signal.Entry, signal.StopLoss, ContractSize(signal)), risk);
     }
 
@@ -1406,7 +1438,9 @@ public sealed class SubscriberBot(
 
     private string Score(string lang)
     {
-        if (lang != "en") return reports.ScoreText() + "\n\n" + Disclaimer("fa");
+        var all135 = signals.GetRecent(500);
+        var byMarket = MemberTools.MarketScoreLine(all135, false, lang) + "\n" + MemberTools.MarketScoreLine(all135, true, lang); // Phase 135
+        if (lang != "en") return reports.ScoreText() + "\n\n" + byMarket + "\n\n" + Disclaimer("fa");
         var s = reports.Score();
         var sb = new StringBuilder($"📊 <b>Real results since {settings.Date(s.SinceUtc)}</b> (current settings)\n");
         sb.AppendLine($"Trades: {s.Trades} | ✅ wins: {s.Wins} | ❌ losses: {s.Losses}");
@@ -1415,6 +1449,7 @@ public sealed class SubscriberBot(
         sb.AppendLine($"💵 Total: {s.TotalR.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R | average: {s.AverageR.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R" +
                       (s.BacktestAverageR is { } ba ? $" (backtest: {ba.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R)" : ""));
         sb.AppendLine(s.Trades < 20 ? "⏳ Not enough trades yet to judge; about 20 are needed." : s.AverageR > 0 ? "✅ Positive so far." : "⚠️ Negative so far.");
+        sb.AppendLine("\n" + byMarket);
         sb.Append("\n" + Disclaimer("en"));
         return sb.ToString();
     }
@@ -1833,6 +1868,8 @@ public sealed class SubscriberBot(
         await SendMonthlyReportsAsync(users, nowUtc, ct);
         await SendSessionPingsAsync(users, nowUtc, ct);
         await SendGoalNotesAsync(users, nowUtc, ct);
+        await CryptoGuardAsync(ct);
+        await SendUpdateNoteAsync(nowUtc, ct);
         if (subs.Sales.Loyalty) await SendLoyaltyAsync(users, nowUtc, ct);
         if (!sales.Enabled) return;
         if (sales.WinBack)
@@ -2307,12 +2344,13 @@ public sealed class SubscriberBot(
                 s.SignalsReceived++;
             })!;
             if (png.Length > 0 && !user.PhotoOff) await tg.SendPhotoToChatAsync(user.ChatId, png, $"{Market(signal)} {(signal.Side == Side.Buy ? "BUY" : "SELL")} #{signal.Id}", ct, silent: true);
-            var note = free ? "" : after.Credits switch
+            var note = (free || !sales.PayOnlyOnTp ? "" : L(lang, "\n\n💡 این سیگنال فقط وقتی حساب می‌شود که به TP1 برسد؛ وگرنه به حسابتان برمی‌گردد.",
+                                                                 "\n\n💡 This signal only counts if it reaches TP1; otherwise you get it back.")) + (free ? "" : after.Credits switch
             {
                 0 => L(lang, "\n\n📭 این آخرین سیگنال شما بود. برای ادامه: /buy", "\n\n📭 This was your last signal. To continue: /buy"),
                 <= 2 => L(lang, $"\n\n📦 {after.Credits} سیگنال دیگر دارید. /buy", $"\n\n📦 You have {after.Credits} signals left. /buy"),
                 _ => "",
-            };
+            });
             // Prop mode: lower risk, or "skip this one" when it could break the daily / max loss limit.
             var prop = user.Prop is { } rules
                 ? PropGuard.Check(rules, user.RiskPercent, all.Where(s => s.Id != signal.Id && s.SentTo.Contains(user.ChatId)), now)
@@ -2321,7 +2359,7 @@ public sealed class SubscriberBot(
             var propNote = prop is null ? ""
                 : prop.Ok ? L(lang, $"\n🏦 پراپ ({Html(user.Prop!.Firm)}): ریسک {prop.RiskPct:0.##}٪", $"\n🏦 Prop ({Html(user.Prop!.Firm)}): risk {prop.RiskPct:0.##}%")
                 : "\n\n⛔ 🏦 <b>" + PropBot.Reason(prop.Reason, lang) + "</b>";
-            if (await tg.SendToAsync(user.ChatId, NewSignal(signal, lang, lots, risk, expires) + propNote + note, ct, MemberTools.JournalButtons(signal.Id, lang, ai.Enabled, MemberTools.CopyText(signal))))
+            if (await tg.SendToAsync(user.ChatId, NewSignal(signal, lang, lots, risk, expires) + (IsCrypto(signal) ? MemberTools.NewMarketNote(lang) : "") + propNote + note, ct, MemberTools.JournalButtons(signal.Id, lang, ai.Enabled, MemberTools.CopyText(signal))))
             {
                 sent.Add(user.ChatId);
                 if (!free) signal.PaidBy.Add(user.ChatId); // given back if the limit order never fills
@@ -2349,6 +2387,12 @@ public sealed class SubscriberBot(
             refunded = [.. subs.RefundCredits(signal.PaidBy)];
             signal.CreditsRefunded = true;
             log.LogInformation("Signal #{Id} never filled: {Count} paid signals given back", signal.Id, refunded.Count);
+        }
+        else if (signal.NoTpRefundDue && subs.Sales.PayOnlyOnTp)
+        {
+            refunded = [.. subs.RefundCredits(signal.PaidBy)];
+            signal.CreditsRefunded = true;
+            log.LogInformation("Signal #{Id} ended without TP1: {Count} paid signals given back", signal.Id, refunded.Count);
         }
         List<Signal>? others = null;
         var botName = signal.Status == SignalStatus.Closed && signal.ResultR > 0.5 ? await BotUsernameAsync(ct) : null;
@@ -2381,10 +2425,12 @@ public sealed class SubscriberBot(
                                          "\n\n🛑 <b>2 losses today — that's enough for today.</b> No new signals until tomorrow (nothing taken from your balance). Rest is part of trading. (Turn off: ⚙️)");
                 }
             }
-            var note = refunded.Contains(chatId)
-                ? L(lang, $"\n\n🎁 این سیگنال باز نشد، پس <b>۱ سیگنال به حساب شما برگشت</b> (حالا {subs.Get(chatId)?.Credits} سیگنال دارید).",
-                          $"\n\n🎁 This signal never opened, so <b>1 signal was given back</b> to you (you now have {subs.Get(chatId)?.Credits}).")
-                : "";
+            var note = !refunded.Contains(chatId) ? ""
+                : signal.FilledUtc is null
+                    ? L(lang, $"\n\n🎁 این سیگنال باز نشد، پس <b>۱ سیگنال به حساب شما برگشت</b> (حالا {subs.Get(chatId)?.Credits} سیگنال دارید).",
+                              $"\n\n🎁 This signal never opened, so <b>1 signal was given back</b> to you (you now have {subs.Get(chatId)?.Credits}).")
+                    : L(lang, $"\n\n🎁 این سیگنال به TP نرسید، پس حساب نمی‌شود: <b>۱ سیگنال به حساب شما برگشت</b> (حالا {subs.Get(chatId)?.Credits} سیگنال دارید).",
+                              $"\n\n🎁 This signal did not reach TP, so it does not count: <b>1 signal was given back</b> to you (you now have {subs.Get(chatId)?.Credits}).");
             // Phase 81: when the signal closed, members who took it can rate it.
             var share = signal.ResultR > 0.5 && botName is not null ? MemberTools.ShareUrl(signal, InviteLink(botName, chatId), lang) : null; // Phase 89
             var rate = signal.Status == SignalStatus.Closed && oldStatus != SignalStatus.Closed && signal.ResultR is not null
@@ -2640,6 +2686,7 @@ public sealed class SubscriberBot(
                 case "weeklybest" when parts.Length == 3: s.WeeklyBest = Switch(parts[2], s.WeeklyBest); break;
                 case "dailyclose" when parts.Length == 3: s.DailyClose = Switch(parts[2], s.DailyClose); break;
                 case "refund" when parts.Length == 3: s.RefundUntriggered = Switch(parts[2], s.RefundUntriggered); break;
+                case "paytp" when parts.Length == 3: s.PayOnlyOnTp = Switch(parts[2], s.PayOnlyOnTp); break;
                 case "winback" when parts.Length == 3: s.WinBack = Switch(parts[2], s.WinBack); break;
                 case "daily" when parts.Length == 3: s.VipDaily = Switch(parts[2], s.VipDaily); break;
                 case "leaderboard" when parts.Length == 3: s.Leaderboard = Switch(parts[2], s.Leaderboard); break;
@@ -2691,6 +2738,7 @@ public sealed class SubscriberBot(
         sb.AppendLine($"📚 ۷ درس کوتاه ترید (روزی یکی بعد از عضویت): <b>{OnOff(s.Lessons)}</b>");
         sb.AppendLine($"کانال عمومی: <b>{(s.ChannelTeaser ? "فقط خبر سیگنال + نتیجه" : "سیگنال کامل")}</b> (<code>/sales teaser on</code> · <code>off</code>)");
         sb.AppendLine($"برگشت سیگنال وقتی لیمیت باز نشد: <b>{OnOff(s.RefundUntriggered)}</b>");
+        sb.AppendLine($"سیگنال فقط با رسیدن به TP1 حساب شود (وگرنه برمی‌گردد): <b>{OnOff(s.PayOnlyOnTp)}</b> (<code>/sales paytp off</code>)");
         sb.AppendLine($"پیام «از وقتی سیگنال‌هایت تمام شد ربات چه کرد»: <b>{OnOff(s.WinBack)}</b>");
         sb.AppendLine($"خلاصهٔ صبح برای VIP: <b>{OnOff(s.VipDaily)}</b>");
         sb.AppendLine($"🌙 جمع‌بندی شب برای اعضا: <b>{OnOff(s.DailyClose)}</b> (ساعت گزارش روزانه)");

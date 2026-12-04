@@ -41,6 +41,7 @@ public sealed class BotSettings
         public string? MonthlyPostMonth { get; set; }
         public bool SignalsPaused { get; set; }
         public string? WeeklyOutlookDay { get; set; }
+        public string? UpdateNoteVersion { get; set; }
     }
 
     private readonly string _path;
@@ -112,6 +113,20 @@ public sealed class BotSettings
 
     /// <summary>Phase 58: true once per month, from the 1st at 10:00 bot time (the monthly results picture).</summary>
     /// <summary>Phase 68: true once each Sunday from 18:00 (bot time) — time for the AI weekly outlook.</summary>
+    private string? _updateNoteVersion;
+
+    /// <summary>Phase 136: true once per version (the "what's new" note to members).</summary>
+    public bool TryClaimUpdateNote(string version)
+    {
+        lock (_lock)
+        {
+            if (_updateNoteVersion == version) return false;
+            _updateNoteVersion = version;
+            Save();
+            return true;
+        }
+    }
+
     public bool TryClaimWeeklyOutlook(DateTime nowUtc)
     {
         DateTime local;
@@ -166,6 +181,7 @@ public sealed class BotSettings
         _salesReportWeek = saved.SalesReportWeek;
         _monthlyPostMonth = saved.MonthlyPostMonth;
         _weeklyOutlookDay = saved.WeeklyOutlookDay;
+        _updateNoteVersion = saved.UpdateNoteVersion;
         _signalsPaused = saved.SignalsPaused;
         foreach (var (k, v) in _strategy) Apply(_signals, k, v);
         _minScore = saved.MinScore;
@@ -469,6 +485,7 @@ public sealed class BotSettings
             SalesReportWeek = _salesReportWeek,
             MonthlyPostMonth = _monthlyPostMonth,
             WeeklyOutlookDay = _weeklyOutlookDay,
+            UpdateNoteVersion = _updateNoteVersion,
             SignalsPaused = _signalsPaused,
         }, Json));
     }
