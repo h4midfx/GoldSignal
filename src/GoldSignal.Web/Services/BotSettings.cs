@@ -38,6 +38,7 @@ public sealed class BotSettings
         public List<string>? BlockedGroups { get; set; }
         public Dictionary<string, double>? Strategy { get; set; }
         public string? SalesReportWeek { get; set; }
+        public string? MonthlyPostMonth { get; set; }
     }
 
     private readonly string _path;
@@ -54,8 +55,66 @@ public sealed class BotSettings
     private List<string> _blocked = [];
     private Dictionary<string, double> _strategy = [];
     private string? _salesReportWeek;
+    private string? _monthlyPostMonth;
     private readonly SignalSettings _defaults;
     private readonly SignalSettings _signals;
+
+    // Phase 52: a subscriber's own time zone for everything said to that subscriber (null = the bot's zone).
+    private readonly AsyncLocal<(Zone Zone, TimeZoneInfo Tz)?> _userZone = new();
+
+    private sealed class ZoneScope(Action restore) : IDisposable
+    {
+        public void Dispose() => restore();
+    }
+
+    /// <summary>
+    /// Until the result is disposed, every time shown (Time, Date, Day, Label, DayStartUtc…) uses this zone.
+    /// An unknown or null id keeps the bot's zone. Flows through awaits; ends with the using block.
+    /// </summary>
+    public IDisposable UseZone(string? zoneId)
+    {
+        var previous = _userZone.Value;
+        var zone = zoneId is null ? null : Zones.FirstOrDefault(z => z.Id == zoneId);
+        if (zone is not null)
+        {
+            try { _userZone.Value = (zone, TimeZoneInfo.FindSystemTimeZoneById(zone.Id)); }
+            catch (TimeZoneNotFoundException) { }
+        }
+        return new ZoneScope(() => _userZone.Value = previous);
+    }
+
+    /// <summary>The bot's own zone (admin settings), even inside a subscriber's <see cref="UseZone"/>.</summary>
+    public Zone BotZone { get { lock (_lock) return _zone; } }
+
+    /// <summary>"🇦🇫 کابل" in Dari, "🇦🇫 Kabul" in English.</summary>
+    public static string ZoneName(Zone z, string lang) =>
+        lang == "en" ? z.Button.Split(' ')[0] + " " + z.Id.Split('/')[^1].Replace('_', ' ') : z.Button;
+
+    private TimeZoneInfo Tz
+    {
+        get
+        {
+            if (_userZone.Value is { } u) return u.Tz;
+            lock (_lock) return _tz;
+        }
+    }
+
+    /// <summary>Phase 58: true once per month, from the 1st at 10:00 bot time (the monthly results picture).</summary>
+    public bool TryClaimMonthlyPost(DateTime nowUtc)
+    {
+        DateTime local;
+        lock (_lock) local = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, _tz);
+        if (local.Hour < 10) return false;
+        var month = local.ToString("yyyy-MM", CultureInfo.InvariantCulture);
+        lock (_lock)
+        {
+            if (_monthlyPostMonth is null) { _monthlyPostMonth = month; Save(); return false; } // first start: from next month on
+            if (_monthlyPostMonth == month) return false;
+            _monthlyPostMonth = month;
+            Save();
+            return true;
+        }
+    }
 
     public BotSettings(IOptions<AppOptions> options)
     {
@@ -78,6 +137,7 @@ public sealed class BotSettings
         _defaults = Copy(_signals); // appsettings values, for «↩️ back to default»
         _strategy = saved.Strategy ?? [];
         _salesReportWeek = saved.SalesReportWeek;
+        _monthlyPostMonth = saved.MonthlyPostMonth;
         foreach (var (k, v) in _strategy) Apply(_signals, k, v);
         _minScore = saved.MinScore;
         _walkForwardMonth = saved.WalkForwardMonth;
@@ -271,7 +331,7 @@ public sealed class BotSettings
 
     private static readonly JsonSerializerOptions Json = new() { PropertyNameCaseInsensitive = true, WriteIndented = true };
 
-    public Zone Current { get { lock (_lock) return _zone; } }
+    public Zone Current => _userZone.Value?.Zone ?? BotZone;
 
     /// <summary>For example "وقت آلمان".</summary>
     public string Label => Current.Label;
@@ -336,17 +396,14 @@ public sealed class BotSettings
     /// <summary>Start of today (midnight in the bot's time zone), in UTC. Daily limits reset here.</summary>
     public DateTime DayStartUtc(DateTime nowUtc)
     {
-        TimeZoneInfo tz;
-        lock (_lock) tz = _tz;
+        var tz = Tz;
         var localMidnight = DateTime.SpecifyKind(TimeZoneInfo.ConvertTimeFromUtc(nowUtc, tz).Date, DateTimeKind.Unspecified);
         return TimeZoneInfo.ConvertTimeToUtc(localMidnight, tz);
     }
 
     public DateTime ToLocal(DateTime utc)
     {
-        TimeZoneInfo tz;
-        lock (_lock) tz = _tz;
-        return TimeZoneInfo.ConvertTimeFromUtc(utc, tz);
+        return TimeZoneInfo.ConvertTimeFromUtc(utc, Tz);
     }
 
     public string Time(DateTime utc) => ToLocal(utc).ToString("HH:mm", CultureInfo.InvariantCulture);
@@ -381,6 +438,7 @@ public sealed class BotSettings
             BlockedGroups = _blocked,
             Strategy = _strategy,
             SalesReportWeek = _salesReportWeek,
+            MonthlyPostMonth = _monthlyPostMonth,
         }, Json));
     }
 }

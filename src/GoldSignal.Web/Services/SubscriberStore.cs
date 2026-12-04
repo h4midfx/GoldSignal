@@ -94,6 +94,17 @@ public sealed class SalesSettings
     public string GroupWho { get; set; } = "vip";
     public bool GroupSignals { get; set; } = true;
     public string CommunityLink { get; set; } = "";
+    /// <summary>Phase 57: free VIP days for a friend who joins with an invite link (0 = off).</summary>
+    public int InviteeVipDays { get; set; } = 7;
+    /// <summary>Phase 58: the monthly results picture in the public channel (1st of the month).</summary>
+    public bool MonthlyPicture { get; set; } = true;
+    /// <summary>Phase 53: 7 short trading lessons, one a day after joining.</summary>
+    public bool Lessons { get; set; } = true;
+    /// <summary>Phase 65: questions a day to the 🧠 AI assistant (normal users / VIP).</summary>
+    public int AiDailyFree { get; set; } = 3;
+    public int AiDailyVip { get; set; } = 20;
+    /// <summary>Phase 65: the AI's pre-news analysis note for members (silent, with a button).</summary>
+    public bool AiNews { get; set; } = true;
     /// <summary>A short market summary every weekday morning for VIP members.</summary>
     public bool VipDaily { get; set; } = true;
     /// <summary>Most subscriber accounts connected at once (each costs a MetaApi fee).</summary>
@@ -176,6 +187,20 @@ public sealed class Subscriber
     public DateTime? GroupLinkUtc { get; set; }
     /// <summary>Secret key of the user's private web page (/me/{key}); null = not made yet.</summary>
     public string? WebKey { get; set; }
+    /// <summary>Phase 52: the user's own time zone (an id from BotSettings.Zones); null = the bot's zone.</summary>
+    public string? TimeZone { get; set; }
+    /// <summary>Phase 53: how many of the daily lessons were sent, when the last one went, and whether the user stopped them.</summary>
+    public int LessonsSent { get; set; }
+    public DateTime? LastLessonUtc { get; set; }
+    public bool LessonsOff { get; set; }
+    /// <summary>Phase 54: the user's own trade journal: signal id → true "I took it", false "I skipped it".</summary>
+    public Dictionary<long, bool> Journal { get; set; } = [];
+    /// <summary>Phase 60: after 2 losses in one day no more signals that day (on unless the user turns it off).</summary>
+    public bool LossStopOff { get; set; }
+    /// <summary>Local date (yyyy-MM-dd) the "signal skipped: daily loss stop" note was sent for.</summary>
+    public string? LossStopNoticeFor { get; set; }
+    /// <summary>Phase 65: no "AI news analysis ready" notes.</summary>
+    public bool AiNewsOff { get; set; }
 
     public bool IsVip(DateTime nowUtc) => Unlimited || VipUntilUtc > nowUtc;
     /// <summary>The discount in percent that applies right now (0 = none).</summary>

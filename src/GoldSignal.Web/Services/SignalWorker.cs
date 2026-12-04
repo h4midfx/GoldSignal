@@ -35,6 +35,7 @@ public sealed class SignalWorker(
     MarketShadowService marketShadow,
     AutoTrader autoTrader,
     WalkForwardService walkForward,
+    AiAssistant ai,
     IServiceProvider services,
     IOptions<AppOptions> options,
     ILogger<SignalWorker> log) : BackgroundService
@@ -43,6 +44,7 @@ public sealed class SignalWorker(
     // Warnings already sent today (key = day + kind), so each goes out once a day.
     private readonly HashSet<string> _sentToday = [];
     private readonly HashSet<string> _newsReminded = [];
+    private readonly HashSet<string> _aiNewsDone = [];
     // Price-feed health: runs in a row with no fresh prices while the market is open, and whether you were told.
     private int _badRuns;
     private bool _healthAlerted;
@@ -112,6 +114,23 @@ public sealed class SignalWorker(
                 }
             }
 
+            // Phase 65: about 30 minutes before high-impact USD news, the AI analysis (in the background: web search takes a while).
+            if (ai.Enabled && !provider.IsDemo)
+                foreach (var e in events.Where(e => NewsFilter.IsHighImpactUsd(e) && e.TimeUtc > now.AddMinutes(16) && e.TimeUtc <= now.AddMinutes(46)))
+                {
+                    if (!_aiNewsDone.Add($"{e.TimeUtc:O}|{e.Title}")) continue;
+                    var ev = e;
+                    _ = Task.Run(async () =>
+                    {
+                        try
+                        {
+                            if (await ai.AnalyzeNewsAsync(ev, ct) is { } analysis) await subscribers.SendAiNewsAsync(analysis, ct);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "AI news analysis failed"); }
+                    }, ct);
+                    break; // one event at a time (events at the same minute get one analysis)
+                }
+
             // Reminder before high-impact USD news (the check runs every 15 minutes, so the window is 16).
             foreach (var e in events.Where(e => NewsFilter.IsHighImpactUsd(e) && e.TimeUtc > now && e.TimeUtc <= now.AddMinutes(16)))
             {
@@ -170,6 +189,17 @@ public sealed class SignalWorker(
 
             // Once a month (first run of a new month, on weekends too): the walk-forward check of the minimum score.
             if (!provider.IsDemo && botSettings.TryClaimWalkForward(now)) walkForward.Start();
+
+            // Phase 58: on the 1st of the month, last month's results picture in the public channel.
+            if (!provider.IsDemo && telegram.HasChannel && subscribers.SalesEnabledMonthly && botSettings.TryClaimMonthlyPost(now))
+            {
+                try
+                {
+                    if (ReportService.MonthReport(store.GetAll(), now, TelegramNotifier.BotLink(await telegram.BotUsernameAsync(ct))) is { } month)
+                        await telegram.SendChannelPhotoAsync(ChartImage.RenderEquity(month.Points, null, month.StartUtc), month.Caption, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Could not post the monthly picture"); }
+            }
 
             try { await subscribers.SendDailyMessagesAsync(now, events, ct); }
             catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Daily user messages failed"); }

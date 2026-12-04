@@ -291,7 +291,7 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         }
     }
 
-    private async Task SendPhotoToAsync(string chatId, byte[] png, string caption, CancellationToken ct)
+    private async Task SendPhotoToAsync(string chatId, byte[] png, string caption, CancellationToken ct, bool silent = false)
     {
         var o = options.Value;
         try
@@ -301,6 +301,7 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
                 { new StringContent(chatId), "chat_id" },
                 { new StringContent(caption), "caption" },
             };
+            if (silent) form.Add(new StringContent("true"), "disable_notification");
             var file = new ByteArrayContent(png);
             file.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
             form.Add(file, "photo", "signal.png");
@@ -344,17 +345,19 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
     public string PublicSignalText(Signal s) => NewSignalText(s, forChannel: true);
 
     /// <summary>Sends a message to any chat. Returns false when Telegram refused it (for example the user blocked the bot).</summary>
-    public async Task<bool> SendToAsync(long chatId, string html, CancellationToken ct, string? replyMarkupJson = null)
+    /// <param name="silent">Phase 55: no sound or vibration (everything except signals, trade updates and alerts the user asked for).</param>
+    public async Task<bool> SendToAsync(long chatId, string html, CancellationToken ct, string? replyMarkupJson = null, bool silent = false)
     {
         var body = new Dictionary<string, object?> { ["chat_id"] = chatId, ["text"] = html, ["parse_mode"] = "HTML" };
+        if (silent) body["disable_notification"] = true;
         // Telegram refuses "reply_markup": null ("object expected as reply markup"), so leave it out when there is none.
         if (replyMarkupJson is not null) body["reply_markup"] = System.Text.Json.JsonDocument.Parse(replyMarkupJson).RootElement;
         var result = await CallAsync("sendMessage", body, ct);
         return result is not null;
     }
 
-    public Task SendPhotoToChatAsync(long chatId, byte[] png, string caption, CancellationToken ct) =>
-        png.Length == 0 ? Task.CompletedTask : SendPhotoToAsync(chatId.ToString(CultureInfo.InvariantCulture), png, caption, ct);
+    public Task SendPhotoToChatAsync(long chatId, byte[] png, string caption, CancellationToken ct, bool silent = false) =>
+        png.Length == 0 ? Task.CompletedTask : SendPhotoToAsync(chatId.ToString(CultureInfo.InvariantCulture), png, caption, ct, silent);
 
     /// <summary>
     /// Calls any Telegram Bot API method with a JSON body. Returns the "result" element, or null on failure.

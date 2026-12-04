@@ -54,6 +54,7 @@ builder.Services.AddSingleton<MarketShadowService>();
 builder.Services.AddSingleton<JournalAdmin>();
 builder.Services.AddSingleton<SupportDesk>();
 builder.Services.AddSingleton<MembersGroup>();
+builder.Services.AddSingleton<AiAssistant>();
 builder.Services.AddSingleton<WalkForwardService>();
 builder.Services.AddHttpClient("metaapi", c => c.Timeout = TimeSpan.FromSeconds(60));
 builder.Services.AddSingleton(sp => new MetaApiClient(
@@ -268,6 +269,22 @@ api.MapGet("/score", (ReportService reports) => reports.Score());
 api.MapGet("/sessions", () => MarketClock.Snapshot(DateTime.UtcNow));
 
 app.MapGet("/status", () => Results.Redirect("/status.html"));
+// Phase 62: the admin dashboard (not a public path: the web password protects it once online).
+app.MapGet("/admin", (MarketState state, SignalStore store, ReportService reports, ShadowService shadow, SubscriberStore subs, SupportDesk support,
+    BotSettings settings, IOptions<AppOptions> o) =>
+{
+    var now = DateTime.UtcNow;
+    var adminId = long.TryParse(o.Value.TelegramChatId, out var id) ? id : 0;
+    var users = subs.All().Where(u => u.ChatId != adminId).ToList();
+    var payments = subs.Payments();
+    var signals = o.Value.Signals;
+    var data = new AdminDashboard.Data(now, state.LastRunUtc, state.LastError, state.Candles.Count > 0 ? state.Candles[^1].Close : null,
+        store.GetOpen(), store.GetRecent(15).Where(s => !s.IsDemo).ToList(), reports.Score(), ShadowSummary.From(shadow.Live()), users,
+        SalesReport.Count(payments, users, now.AddDays(-7), now), payments.Count(p => p.Status == "pending"), support.OpenTickets().Count,
+        BotSettings.StrategyKeys.Keys.Select(k => (k, BotSettings.Read(signals, k).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))).ToList(),
+        settings.LiveCrypto, settings.BotZone.Label);
+    return Results.Content(AdminDashboard.Html(data), "text/html; charset=utf-8");
+});
 // The admin's user table (not a public path, so the web password protects it once online).
 app.MapGet("/admin/users", (SubscriberStore subs, AutoTradeStore autoAccounts, BotSettings settings, IOptions<AppOptions> o) =>
 {

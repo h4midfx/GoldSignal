@@ -25,6 +25,8 @@ public sealed class AppOptions
     /// internet), the monitor tells you by e-mail or Telegram. Empty = off.
     /// </summary>
     public string HealthPingUrl { get; set; } = "";
+    /// <summary>Phase 65: Anthropic API key for the 🧠 AI assistant (chat + pre-news analysis). Empty = the AI is hidden.</summary>
+    public string AnthropicApiKey { get; set; } = "";
     /// <summary>Send the nightly backup (zip) to your own Telegram chat, so it survives a dead PC or server.</summary>
     public bool BackupToTelegram { get; set; } = true;
     public string TelegramBotToken { get; set; } = "";

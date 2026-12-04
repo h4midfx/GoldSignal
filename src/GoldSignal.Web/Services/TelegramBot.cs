@@ -301,6 +301,10 @@ public sealed class TelegramBot(
         ["/block"] = ("⛔ چه کسی بلاک شود؟ <code>@username</code> یا شمارهٔ چت", "@username"),
         ["/unblock"] = ("✅ چه کسی آزاد شود؟ <code>@username</code> یا شمارهٔ چت", "@username"),
         ["/broadcast"] = ("📢 متن پیام برای همهٔ کاربران را بنویسید:", "پیام…"),
+        ["/broadcast vip"] = ("👑 متن پیام فقط برای VIPها:", "پیام…"),
+        ["/broadcast trial"] = ("🎟 متن پیام فقط برای کاربران آزمایشی (هرگز نخریده):", "پیام…"),
+        ["/broadcast paying"] = ("💳 متن پیام برای همهٔ خریداران:", "پیام…"),
+        ["/broadcast inactive"] = ("😴 متن پیام برای کاربران غیرفعال (۱۴ روز):", "پیام…"),
         ["/refund"] = ("↩️ شناسهٔ پرداخت Stars برای برگرداندن؟", "charge id"),
         ["/promo add"] = ("🏷 کد جدید: <code>GOLD5 5 100</code> (کد، سیگنال یا 7d، تعداد نفر)", "GOLD5 5 100"),
         ["/promo del"] = ("🗑 کدام کد پاک شود؟", "GOLD5"),
@@ -381,6 +385,8 @@ public sealed class TelegramBot(
             new[] { B("⛔ بلاک", "ask:/block"), B("✅ آزاد کردن", "ask:/unblock") },
             new[] { B("🏷 کدهای تخفیف", "cmd:/promo list"), B("➕ کد جدید", "ask:/promo add"), B("🗑 حذف کد", "ask:/promo del") },
             new[] { B("📢 پیام به همه", "ask:/broadcast"), B("↩️ برگرداندن Stars", "ask:/refund") },
+            new[] { B("👑 پیام VIP", "ask:/broadcast vip"), B("🎟 پیام آزمایشی", "ask:/broadcast trial") },
+            new[] { B("💳 پیام خریداران", "ask:/broadcast paying"), B("😴 پیام غیرفعال‌ها", "ask:/broadcast inactive") },
             new[] { B("🔁 برگشت سیگنال باز‌نشده", "cmd:/sales refund toggle"), B("📊 پیام برگشت مشتری", "cmd:/sales winback toggle") },
             new[] { B("☀️ خلاصهٔ صبح VIP", "cmd:/sales daily toggle"), B("📣 کانال: خبر / کامل", "cmd:/sales teaser toggle") },
             new[] { B("🏆 جدول دعوت این ماه", "cmd:/leaders"), B("🏆 روشن / خاموش", "cmd:/sales leaderboard toggle"), B("✏️ جایزه‌ها", "ask:/sales prizes") },
@@ -398,6 +404,7 @@ public sealed class TelegramBot(
             new[] { B("💱 قیمت بروکر", "cmd:/offset"), B("💱 تنظیم با قیمت بروکر", "ask:/offset broker") },
             new[] { B("🧪 اجرای بک‌تست", "cmd:/backtest run"), B("🌑 BTC و بازار سایه‌ای", "cmd:/markets") },
             new[] { B("⚙️ تنظیمات استراتژی", "cmd:/strategy"), B("🪙 سیگنال کریپتو", "cmd:/crypto") },
+            new[] { B("🧪 SMC در برابر لندن", "cmd:/compare") },
             new[] { B("🔬 چک ماهانهٔ استراتژی (همین حالا)", "cmd:/walkforward"), B("🧹 ستاپ‌های ضعیف", "cmd:/weak") },
         },
     });
@@ -494,6 +501,7 @@ public sealed class TelegramBot(
             ("/close", _) => CloseCommand(t),
             (_, BtnClose) => CloseCommand("/close"),
             ("/analysis", _) or (_, BtnAnalysis) => (reports.AnalysisText(), Keyboard),
+            ("/compare", _) => (reports.CompareText(DateTime.UtcNow), Keyboard),
             ("/export", _) => ("📤 فایل CSV همهٔ سیگنال‌ها را می‌فرستم…", Keyboard),
             ("/backup", _) => ("💾 پشتیبان کامل را می‌سازم و می‌فرستم…", Keyboard),
             ("/activity", _) => subscribers.ActivityView(),
@@ -627,8 +635,9 @@ public sealed class TelegramBot(
             }
             else note = support.Close(ticketId) is null ? "پیدا نشد" : $"✅ #{ticketId} بسته شد";
         }
-        else if ((data.StartsWith("buy:") || data.StartsWith("pay:") || data.StartsWith("dc:") || data.StartsWith("sp:u:") || data.StartsWith("us:"))
-            && await subscribers.HandleCallbackAsync(long.Parse(from, CultureInfo.InvariantCulture), data, ct) is { } shopNote)
+        else if ((data.StartsWith("buy:") || data.StartsWith("pay:") || data.StartsWith("dc:") || data.StartsWith("sp:u:") || data.StartsWith("us:") || data.StartsWith("uj:") || data.StartsWith("m:") || data.StartsWith("ai:"))
+            && await subscribers.HandleCallbackAsync(long.Parse(from, CultureInfo.InvariantCulture), data, ct,
+                cb.TryGetProperty("message", out var tapped) && tapped.TryGetProperty("message_id", out var tappedId) ? tappedId.GetInt64() : 0) is { } shopNote)
         {
             note = shopNote;
         }

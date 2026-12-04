@@ -1,0 +1,100 @@
+using System.Globalization;
+using System.Net;
+using System.Text;
+using GoldSignal.Core;
+
+namespace GoldSignal.Web.Services;
+
+/// <summary>
+/// Phase 62: one page for the admin in the browser (/admin, behind the web password when online): is the bot alive,
+/// price and price source, open signals, live result, SMC vs London, users, this week's sales, pending payments and
+/// support tickets, the strategy settings. Refreshes itself every minute. Read-only.
+/// </summary>
+public static class AdminDashboard
+{
+    public sealed record Data(
+        DateTime NowUtc,
+        DateTime? LastRunUtc,
+        string? LastError,
+        double? Price,
+        IReadOnlyList<Signal> Open,
+        IReadOnlyList<Signal> Recent,
+        ReportService.LiveScore Score,
+        ShadowSummary London,
+        IReadOnlyList<Subscriber> Users,
+        SalesReport.Numbers Week,
+        int PendingPayments,
+        int OpenTickets,
+        IReadOnlyList<(string Name, string Value)> Strategy,
+        string? LiveCrypto,
+        string Zone);
+
+    private static string H(string s) => WebUtility.HtmlEncode(s);
+    private static string R(double v) => v.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture);
+    private static string P(double v) => v.ToString("0.00", CultureInfo.InvariantCulture);
+
+    private static string Card(string title, string value, string? sub = null, string tone = "") =>
+        $"<div class=\"card {tone}\"><div class=\"t\">{H(title)}</div><div class=\"v\">{value}</div>{(sub is null ? "" : $"<div class=\"s\">{sub}</div>")}</div>";
+
+    public static string Html(Data d)
+    {
+        var age = d.LastRunUtc is { } run ? d.NowUtc - run : (TimeSpan?)null;
+        var alive = age is { } a && a < TimeSpan.FromMinutes(35);
+        var users = d.Users;
+        var vip = users.Count(u => u.IsVip(d.NowUtc));
+        var paying = users.Count(u => u.StarsPaid > 0 || u.UsdPaid > 0);
+        var active7 = users.Count(u => (u.LastSeenUtc ?? u.JoinedUtc) > d.NowUtc.AddDays(-7));
+        var gone = users.Count(u => u.Gone);
+        var sb = new StringBuilder();
+        sb.Append("<!DOCTYPE html><html lang=\"fa\" dir=\"rtl\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">");
+        sb.Append("<meta http-equiv=\"refresh\" content=\"60\"><title>GoldSignal — داشبورد مدیر</title><style>");
+        sb.Append("body{font-family:Vazirmatn,Tahoma,sans-serif;background:#0f1115;color:#e8e8e8;margin:0;padding:16px}");
+        sb.Append("h1{font-size:20px;margin:0 0 12px}h2{font-size:16px;margin:22px 0 8px;color:#f5c542}");
+        sb.Append(".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px}");
+        sb.Append(".card{background:#1a1d24;border-radius:10px;padding:12px;border:1px solid #262a33}.card .t{font-size:12px;color:#9aa}");
+        sb.Append(".card .v{font-size:22px;font-weight:bold;margin-top:4px}.card .s{font-size:12px;color:#9aa;margin-top:4px}");
+        sb.Append(".ok{border-color:#2e7d32}.bad{border-color:#c62828}.warn{border-color:#f9a825}");
+        sb.Append("table{width:100%;border-collapse:collapse;background:#1a1d24;border-radius:10px;overflow:hidden;font-size:13px}");
+        sb.Append("td,th{padding:7px 9px;border-bottom:1px solid #262a33;text-align:right}th{color:#9aa;font-weight:normal}");
+        sb.Append(".pos{color:#66bb6a}.neg{color:#ef5350}a{color:#f5c542}nav a{margin-left:14px}</style></head><body>");
+        sb.Append("<h1>👑 داشبورد مدیر GoldSignal</h1>");
+        sb.Append("<nav><a href=\"/\">چارت</a><a href=\"/admin/users\">کاربران</a><a href=\"/status.html\">وضعیت عمومی</a><a href=\"/track\">ثبت سیگنال‌ها</a></nav>");
+
+        sb.Append("<h2>ربات</h2><div class=\"grid\">");
+        sb.Append(Card("وضعیت", alive ? "✅ زنده" : "⛔ بررسی کنید",
+            age is { } x ? $"آخرین بررسی {x.TotalMinutes:0} دقیقه پیش" : "هنوز اجرا نشده", alive ? "ok" : "bad"));
+        sb.Append(Card("قیمت طلا", d.Price is { } p ? P(p) : "—", d.LastError is { Length: > 0 } e ? "⚠️ " + H(e.Length > 80 ? e[..80] : e) : null, d.LastError is { Length: > 0 } ? "warn" : ""));
+        sb.Append(Card("سیگنال باز", d.Open.Count.ToString(CultureInfo.InvariantCulture), string.Join("، ", d.Open.Select(s => $"#{s.Id} {SignalTexts.Market(s)}"))));
+        sb.Append(Card("کریپتو", H(d.LiveCrypto?.Replace("/", "") ?? "خاموش")));
+        sb.Append(Card("منطقهٔ زمانی ربات", H(d.Zone)));
+        sb.Append("</div>");
+
+        sb.Append("<h2>نتیجهٔ زنده</h2><div class=\"grid\">");
+        sb.Append(Card("SMC", R(d.Score.TotalR) + "R", $"{d.Score.Trades} معامله · {d.Score.WinRate:0}٪ برد · میانگین {R(d.Score.AverageR)}R", d.Score.TotalR >= 0 ? "ok" : "bad"));
+        sb.Append(Card("لندن (سایه)", R(d.London.TotalR) + "R", $"{d.London.Trades} معامله · {d.London.WinRate:0}٪ برد · میانگین {R(d.London.AverageR)}R"));
+        sb.Append("</div>");
+
+        sb.Append("<h2>کاربران و فروش</h2><div class=\"grid\">");
+        sb.Append(Card("کاربران", users.Count.ToString(CultureInfo.InvariantCulture), $"فعال ۷ روز: {active7} · رفته: {gone}"));
+        sb.Append(Card("VIP", vip.ToString(CultureInfo.InvariantCulture), $"خریدار تا حالا: {paying}"));
+        sb.Append(Card("فروش ۷ روز", $"⭐ {d.Week.Stars} + {d.Week.Usd.ToString("0.##", CultureInfo.InvariantCulture)}$",
+            $"{d.Week.Payments} پرداخت · خریدار اول {d.Week.FirstBuyers} · کاربر جدید {d.Week.NewUsers}"));
+        sb.Append(Card("پرداخت منتظر", d.PendingPayments.ToString(CultureInfo.InvariantCulture), "در تلگرام تأیید کنید", d.PendingPayments > 0 ? "warn" : ""));
+        sb.Append(Card("پشتیبانی باز", d.OpenTickets.ToString(CultureInfo.InvariantCulture), "👑 → 💬", d.OpenTickets > 0 ? "warn" : ""));
+        sb.Append("</div>");
+
+        sb.Append("<h2>آخرین سیگنال‌ها</h2><table><tr><th>#</th><th>بازار</th><th>جهت</th><th>ورود</th><th>SL</th><th>وضعیت</th><th>نتیجه</th><th>کاربران</th></tr>");
+        foreach (var s in d.Recent)
+        {
+            var result = s.ResultR is { } r ? $"<span class=\"{(r >= 0 ? "pos" : "neg")}\">{R(r)}R</span>" : "—";
+            sb.Append($"<tr><td>{s.Id}</td><td>{H(SignalTexts.Market(s))}</td><td>{(s.Side == Side.Buy ? "خرید" : "فروش")}</td><td>{P(s.Entry)}</td><td>{P(s.StopLoss)}</td>" +
+                      $"<td>{H(s.Status.ToString())}{(s.TpHit > 0 ? $" TP{s.TpHit}" : "")}</td><td>{result}</td><td>{s.SentTo.Count}</td></tr>");
+        }
+        sb.Append("</table>");
+
+        sb.Append("<h2>تنظیمات استراتژی</h2><table>");
+        foreach (var (name, value) in d.Strategy) sb.Append($"<tr><td>{H(name)}</td><td>{H(value)}</td></tr>");
+        sb.Append("</table><p style=\"color:#9aa;font-size:12px\">تغییرات از تلگرام: 📊 → ⚙️ تنظیمات استراتژی. این صفحه هر دقیقه تازه می‌شود.</p></body></html>");
+        return sb.ToString();
+    }
+}

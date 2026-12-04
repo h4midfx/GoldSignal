@@ -268,3 +268,20 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **Alive ping (49):** set `"HealthPingUrl": "https://hc-ping.com/…"` (a free check from healthchecks.io: period 15 min, grace 30 min). The bot opens it after every run; if the PC is off or the bot crashed, healthchecks.io tells you. Empty = off.
 - **One-tap renew (50):** the "VIP ends in 3 days" and "VIP ended" messages have «👑 تمدید … — ⭐» (straight to the Stars invoice of the shortest VIP package) and «💎 همهٔ بسته‌ها».
 - **Telegram members group and community chat (51):** add the bot to your private group as an admin (invite + ban rights); it asks you once «✅ بله، گروه اعضا». Members get a personal one-time link (1 person, 1 hour) from ⚙️ → «👥 گروه اعضا». Who may join: VIP only (default) or everyone with signals left; when that ends the bot removes them (kick, not a permanent ban) and tells them. The group also gets every signal, chart and update (switchable). A public community chat link (`https://t.me/…`) can be shown to everyone in ⚙️. 👑 → «👥 گروه تلگرام».
+
+## Step 52–65 features (time zones, lessons, journal, AI assistant, inline menu…)
+
+- **52 Own time zone** — ⚙️ → «🕐 Time zone» (Kabul, Tehran, Germany, Dubai, Istanbul, London, New York, UTC). Every time a member sees (signals, news, evening report, VIP morning, discounts) uses their zone; the evening report and morning summary come at *their* evening and morning.
+- **53 Seven short lessons** — one a day after joining, 10:00–20:00 in the member's zone (risk, SL/TP, partial closes, limit orders, news, losses, journal). Stop button under each; admin: `/sales lessons off`.
+- **54 Personal journal** — «✅ I took it / ❌ Skipped» under every signal; ⚙️ or 🏠 → «📒 My trades» shows the member's own result in R and dollars.
+- **55 Sound only for what matters** — signals, TP/SL updates and price alerts ring; reports, lessons, offers, reminders and broadcasts arrive silently.
+- **56 Messages to one group** — 👑 → 📢 all / 👑 VIP / 🎟 trial (never paid) / 💳 buyers / 😴 inactive 14 days.
+- **57 Free VIP week for invited friends** — `/sales invitevip 7` (0 = off).
+- **58 Monthly results picture** — on the 1st (from 10:00) last month's equity curve and numbers go to the public channel; `/sales monthly off`.
+- **59 Close-half advice** — at TP1/TP2 the update says exactly how many of the member's own lots to close and keep.
+- **60 Daily loss stop** — after 2 losses in the member's day: "stop for today", no more signals that day (nothing taken from the balance). Members can turn it off in ⚙️.
+- **61 SMC vs London breakout** — 📊 → «🧪 SMC در برابر لندن»: month by month, live and backtest.
+- **62 Admin dashboard** — `http://localhost:5190/admin` (behind the web password once online).
+- **63 Watchdog** — `scripts\start-bot.ps1` restarts the bot after a crash *and* when it hangs (no answer for 5 minutes); log in `logs\watchdog.log`. `scripts\install-autostart.ps1` starts it with Windows.
+- **64 Inline menu with Back** — the keyboard has only «🏠 Menu» and «💎 Buy»; everything opens as inline buttons in the same message with «🔙 Main menu» / «🔙 Back».
+- **65 🧠 AI assistant (Claude)** — its own place in the menu, separate from signals. Members chat with it about gold and trading (it sees the live price, trend, open signals and news); 3 questions a day, 20 for VIP (`/sales aifree 3`, `/sales aivip 20`). About 30 minutes before every high-impact USD news, Claude (with web search) analyses the market and the news and explains what could happen; members get a silent note with a «📰 Read» button (`/sales ainews off`). Put your key in `appsettings.Local.json` as `"AnthropicApiKey"` (from console.anthropic.com); without a key the AI stays hidden. Model: Claude Opus 5.5 — each question costs roughly 1–3 cents, each news analysis a few cents plus web search.

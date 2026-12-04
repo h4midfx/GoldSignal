@@ -107,6 +107,64 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
     public Signal? BestOfWeek(DateTime nowUtc) => BestOfWeek(store.GetAll(), settings.DayStartUtc(nowUtc).AddDays(-6));
 
     /// <summary>Plain-text caption (photo captions are sent without HTML) for the best signal of the week.</summary>
+    /// <summary>
+    /// Phase 58: last calendar month (UTC) for the channel picture: the running total in R and a short caption.
+    /// Null when no real signal closed that month.
+    /// </summary>
+    public static (IReadOnlyList<(DateTime TimeUtc, double TotalR)> Points, string Caption, DateTime StartUtc)? MonthReport(
+        IEnumerable<Signal> all, DateTime nowUtc, string botLink)
+    {
+        var end = new DateTime(nowUtc.Year, nowUtc.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        var start = end.AddMonths(-1);
+        var closed = all.Where(s => RiskRules.Counts(s) && s.Status == SignalStatus.Closed && s.ResultR is not null
+                                    && s.ClosedUtc >= start && s.ClosedUtc < end).OrderBy(s => s.ClosedUtc).ToList();
+        if (closed.Count == 0) return null;
+        var total = 0.0;
+        var points = closed.Select(s => (s.ClosedUtc!.Value, total += s.ResultR!.Value)).ToList();
+        var wins = closed.Count(s => s.ResultR > 0.05);
+        var losses = closed.Count(s => s.ResultR < -0.05);
+        var month = start.ToString("MMMM yyyy", CultureInfo.InvariantCulture);
+        static string R(double v) => v.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture);
+        var caption = $"📅 نتیجهٔ ماه {month}\n" +
+                      $"{closed.Count} سیگنال بسته‌شده: {wins} برد ✅ | {losses} باخت ❌ | نرخ برد {(wins + losses > 0 ? 100.0 * wins / (wins + losses) : 0):0}٪\n" +
+                      $"جمع: {R(total)}R (با ریسک ۱٪ ≈ {R(total)}٪ روی حساب) | بهترین: {R(closed.Max(s => s.ResultR!.Value))}R\n" +
+                      "همهٔ سیگنال‌ها شمرده شده‌اند، برد و باخت." +
+                      (botLink.Length > 0 ? $"\n\n💎 {botLink}" : "");
+        return (points, caption, start);
+    }
+
+    /// <summary>Phase 61: SMC (live signals) next to the London-breakout shadow, month by month, plus the backtest.</summary>
+    public string CompareText(DateTime nowUtc)
+    {
+        var c = Shadow();
+        var since = options.Value.StrategySince.ToUniversalTime();
+        var smc = store.GetAll().Where(s => RiskRules.Counts(s) && s.Status == SignalStatus.Closed && s.ResultR is not null && s.ClosedUtc >= since).ToList();
+        var london = shadow.Live().Where(t => t.ResultR is not null).ToList();
+        static string R(double v) => v.ToString("+0.#;-0.#;0", CultureInfo.InvariantCulture);
+        var sb = new StringBuilder("🧪 <b>SMC در برابر شکست لندن (سایه)</b>\nلندن فقط ثبت می‌شود، به کسی فرستاده نمی‌شود.\n\n<code>");
+        sb.AppendLine("ماه      SMC (تعداد/R)   لندن (تعداد/R)");
+        var first = new DateTime(nowUtc.Year, nowUtc.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        for (var i = 5; i >= 0; i--)
+        {
+            var from = first.AddMonths(-i);
+            var to = from.AddMonths(1);
+            if (to <= since) continue;
+            var a = smc.Where(s => s.ClosedUtc >= from && s.ClosedUtc < to).ToList();
+            var b = london.Where(t => t.DayUtc >= from && t.DayUtc < to).ToList();
+            sb.AppendLine($"{from:yyyy-MM}  {a.Count,3} / {R(a.Sum(s => s.ResultR!.Value)),6}   {b.Count,3} / {R(b.Sum(t => t.ResultR!.Value)),6}");
+        }
+        sb.AppendLine("</code>");
+        sb.AppendLine($"زنده جمعاً: SMC {c.Main.Trades} معامله، {N(c.Main.WinRate)}٪ برد، {R(c.Main.TotalR)}R | لندن {c.Live.Trades} معامله، {N(c.Live.WinRate)}٪ برد، {R(c.Live.TotalR)}R");
+        if (c.Backtest is { } bt && c.MainBacktest is { } m)
+            sb.AppendLine($"بک‌تست: SMC میانگین {R(m.AverageR)}R در {m.Closed} معامله | لندن میانگین {R(bt.AverageR)}R در {bt.Trades} معامله");
+        else sb.AppendLine("بک‌تست: یک بار «🧪 اجرای بک‌تست» را بزنید تا مقایسهٔ تاریخی هم بیاید.");
+        var verdict = c.Live.Trades < 30 || c.Main.Trades < 10 ? "هنوز معامله کم است؛ نتیجه‌گیری نکنید."
+            : c.Live.AverageR > c.Main.AverageR + 0.1 ? "⚠️ فعلاً لندن در هر معامله بهتر است؛ ارزش بررسی دارد."
+            : "✅ فعلاً SMC بهتر یا برابر است.";
+        sb.Append("\n" + verdict);
+        return sb.ToString();
+    }
+
     public static string BestCaption(Signal s, string botLink)
     {
         static string P(double x) => x.ToString("0.##", CultureInfo.InvariantCulture);
