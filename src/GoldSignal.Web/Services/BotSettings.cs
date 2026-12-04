@@ -36,6 +36,7 @@ public sealed class BotSettings
         public int? MinScore { get; set; }
         public string? WalkForwardMonth { get; set; }
         public List<string>? BlockedGroups { get; set; }
+        public Dictionary<string, double>? Strategy { get; set; }
     }
 
     private readonly string _path;
@@ -50,6 +51,8 @@ public sealed class BotSettings
     private int? _minScore;
     private string? _walkForwardMonth;
     private List<string> _blocked = [];
+    private Dictionary<string, double> _strategy = [];
+    private readonly SignalSettings _defaults;
     private readonly SignalSettings _signals;
 
     public BotSettings(IOptions<AppOptions> options)
@@ -70,6 +73,9 @@ public sealed class BotSettings
         _priceOffset = saved.PriceOffset ?? 0;
         _liveMarkets = saved.LiveMarkets ?? [];
         _signals = options.Value.Signals;
+        _defaults = Copy(_signals); // appsettings values, for «↩️ back to default»
+        _strategy = saved.Strategy ?? [];
+        foreach (var (k, v) in _strategy) Apply(_signals, k, v);
         _minScore = saved.MinScore;
         _walkForwardMonth = saved.WalkForwardMonth;
         _blocked = saved.BlockedGroups ?? [];
@@ -84,7 +90,8 @@ public sealed class BotSettings
         lock (_lock)
         {
             _minScore = Math.Clamp(score, 40, 95);
-            _signals.MinScore = _minScore.Value;
+            Apply(_signals, "MinScore", _minScore.Value);
+            _strategy["MinScore"] = _minScore.Value;
             Save();
         }
     }
@@ -119,11 +126,111 @@ public sealed class BotSettings
     public IReadOnlyList<string> LiveMarkets { get { lock (_lock) return [.. _liveMarkets]; } }
 
     /// <summary>Turns a market live (signals are sent) or back to shadow (only recorded).</summary>
+    // ---------------------------------------------------------------- strategy settings (from Telegram)
+
+    /// <summary>The strategy settings that can be changed from Telegram, with their allowed range.</summary>
+    public static readonly IReadOnlyDictionary<string, (double Min, double Max)> StrategyKeys = new Dictionary<string, (double, double)>
+    {
+        ["MinScore"] = (40, 95),
+        ["KillzoneOnly"] = (0, 1),
+        ["RequireH4"] = (0, 1),
+        ["RequireSweep"] = (0, 1),
+        ["NewsBefore"] = (0, 120),
+        ["NewsAfter"] = (0, 120),
+        ["LimitExpiryCandles"] = (2, 32),
+        ["Tp1R"] = (0.5, 3),
+        ["MaxRiskAtr"] = (1, 6),
+    };
+
+    public static double Read(SignalSettings s, string key) => key switch
+    {
+        "MinScore" => s.MinScore,
+        "KillzoneOnly" => s.KillzoneOnly ? 1 : 0,
+        "RequireH4" => s.RequireH4 ? 1 : 0,
+        "RequireSweep" => s.RequireSweep ? 1 : 0,
+        "NewsBefore" => s.NewsBlackoutBeforeMinutes,
+        "NewsAfter" => s.NewsBlackoutAfterMinutes,
+        "LimitExpiryCandles" => s.LimitExpiryCandles,
+        "Tp1R" => s.Tp1R,
+        "MaxRiskAtr" => s.MaxRiskAtr,
+        _ => throw new ArgumentException("Unknown strategy setting " + key),
+    };
+
+    private static void Apply(SignalSettings s, string key, double v)
+    {
+        switch (key)
+        {
+            case "MinScore": s.MinScore = (int)v; break;
+            case "KillzoneOnly": s.KillzoneOnly = v >= 0.5; break;
+            case "RequireH4": s.RequireH4 = v >= 0.5; break;
+            case "RequireSweep": s.RequireSweep = v >= 0.5; break;
+            case "NewsBefore": s.NewsBlackoutBeforeMinutes = (int)v; break;
+            case "NewsAfter": s.NewsBlackoutAfterMinutes = (int)v; break;
+            case "LimitExpiryCandles": s.LimitExpiryCandles = (int)v; break;
+            case "Tp1R": s.Tp1R = v; break;
+            case "MaxRiskAtr": s.MaxRiskAtr = v; break;
+        }
+    }
+
+    private static SignalSettings Copy(SignalSettings s) =>
+        JsonSerializer.Deserialize<SignalSettings>(JsonSerializer.Serialize(s))!;
+
+    /// <summary>The value from appsettings (before any Telegram change).</summary>
+    public double StrategyDefault(string key) => Read(_defaults, key);
+
+    /// <summary>Changes one strategy setting at once (the worker reads the same object). Error text (Dari) or null.</summary>
+    public string? SetStrategy(string key, double value)
+    {
+        if (!StrategyKeys.TryGetValue(key, out var range)) return "این تنظیم وجود ندارد";
+        if (double.IsNaN(value) || value < range.Min || value > range.Max) return $"باید بین {range.Min} و {range.Max} باشد";
+        lock (_lock)
+        {
+            Apply(_signals, key, value);
+            if (Read(_defaults, key) == value) _strategy.Remove(key); else _strategy[key] = value;
+            if (key == "MinScore") _minScore = Read(_defaults, key) == value ? null : (int)value;
+            Save();
+        }
+        return null;
+    }
+
+    /// <summary>All strategy settings back to appsettings.</summary>
+    public void ResetStrategy()
+    {
+        lock (_lock)
+        {
+            foreach (var key in StrategyKeys.Keys) Apply(_signals, key, Read(_defaults, key));
+            _strategy.Clear();
+            _minScore = null;
+            Save();
+        }
+    }
+
+    // ---------------------------------------------------------------- crypto (one market at a time)
+
+    public static readonly string[] CryptoChoices = ["BTC/USD", "ETH/USD"];
+
+    /// <summary>The crypto market that sends signals (only one at a time), or null.</summary>
+    public string? LiveCrypto { get { lock (_lock) return _liveMarkets.FirstOrDefault(m => CryptoChoices.Contains(m, StringComparer.OrdinalIgnoreCase)); } }
+
+    /// <summary>Turns exactly one crypto market live (or none with null); gold and silver are not touched.</summary>
+    public void SetCrypto(string? symbol)
+    {
+        lock (_lock)
+        {
+            _liveMarkets.RemoveAll(m => CryptoChoices.Contains(m, StringComparer.OrdinalIgnoreCase));
+            if (symbol is not null && CryptoChoices.Contains(symbol, StringComparer.OrdinalIgnoreCase)) _liveMarkets.Add(symbol.ToUpperInvariant());
+            Save();
+        }
+    }
+
     public void SetLive(string symbol, bool live)
     {
         lock (_lock)
         {
             _liveMarkets.RemoveAll(m => m.Equals(symbol, StringComparison.OrdinalIgnoreCase));
+            // Only one crypto market at a time: turning one live turns the other off.
+            if (live && CryptoChoices.Contains(symbol, StringComparer.OrdinalIgnoreCase))
+                _liveMarkets.RemoveAll(m => CryptoChoices.Contains(m, StringComparer.OrdinalIgnoreCase));
             if (live) _liveMarkets.Add(symbol.ToUpperInvariant());
             Save();
         }
@@ -254,6 +361,7 @@ public sealed class BotSettings
             MinScore = _minScore,
             WalkForwardMonth = _walkForwardMonth,
             BlockedGroups = _blocked,
+            Strategy = _strategy,
         }, Json));
     }
 }

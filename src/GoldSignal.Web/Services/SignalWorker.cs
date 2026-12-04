@@ -13,6 +13,8 @@ public sealed class MarketState
     public DateTime? LastRunUtc { get; set; }
     public string? LastError { get; set; }
     public RiskStatus? Risk { get; set; }
+    /// <summary>The last check of the other live markets (BTC…), for «⏰ next signal».</summary>
+    public Dictionary<string, EngineResult> OtherResults { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -133,6 +135,7 @@ public sealed class SignalWorker(
             {
                 if (IsStale(other, now)) continue;
                 var otherResult = SignalEngine.Evaluate(other, now, settings, blackout, provider.IsDemo);
+                lock (state.OtherResults) state.OtherResults[symbol] = otherResult;
                 await TrySendSignalAsync(symbol, otherResult.Signal, other, reports.Risk(now), day, now, ct);
             }
 

@@ -389,6 +389,7 @@ public sealed class TelegramBot(
             new[] { B("📤 فایل CSV همهٔ سیگنال‌ها", "cmd:/export"), B("💾 پشتیبان همین حالا", "cmd:/backup") },
             new[] { B("💱 قیمت بروکر", "cmd:/offset"), B("💱 تنظیم با قیمت بروکر", "ask:/offset broker") },
             new[] { B("🧪 اجرای بک‌تست", "cmd:/backtest run"), B("🌑 BTC و بازار سایه‌ای", "cmd:/markets") },
+            new[] { B("⚙️ تنظیمات استراتژی", "cmd:/strategy"), B("🪙 سیگنال کریپتو", "cmd:/crypto") },
             new[] { B("🔬 چک ماهانهٔ استراتژی (همین حالا)", "cmd:/walkforward"), B("🧹 ستاپ‌های ضعیف", "cmd:/weak") },
         },
     });
@@ -479,6 +480,8 @@ public sealed class TelegramBot(
             ("/markets", _) => marketShadow.Command(text),
             ("/walkforward", _) => (walkForward.Command(t), Keyboard),
             ("/weak", _) => walkForward.WeakCommand(t),
+            ("/strategy", _) => StrategyAdmin.Command(t, settings, options.Value.Signals),
+            ("/crypto", _) => StrategyAdmin.Crypto(t, settings, marketShadow),
             ("/week", _) => (reports.WeeklyReport(DateTime.UtcNow), Keyboard),
             ("/close", _) => CloseCommand(t),
             (_, BtnClose) => CloseCommand("/close"),
@@ -614,7 +617,7 @@ public sealed class TelegramBot(
             }
             else note = support.Close(ticketId) is null ? "پیدا نشد" : $"✅ #{ticketId} بسته شد";
         }
-        else if ((data.StartsWith("buy:") || data.StartsWith("pay:") || data.StartsWith("dc:") || data.StartsWith("sp:u:"))
+        else if ((data.StartsWith("buy:") || data.StartsWith("pay:") || data.StartsWith("dc:") || data.StartsWith("sp:u:") || data.StartsWith("us:"))
             && await subscribers.HandleCallbackAsync(long.Parse(from, CultureInfo.InvariantCulture), data, ct) is { } shopNote)
         {
             note = shopNote;

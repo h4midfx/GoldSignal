@@ -148,6 +148,10 @@ public sealed class Subscriber
     /// <summary>Local date (yyyy-MM-dd) of the last evening Tagesabschluss, and whether the user turned it off.</summary>
     public string? LastCloseFor { get; set; }
     public bool DailyCloseOff { get; set; }
+    /// <summary>User settings (⚙️): no crypto signals, no VIP morning summary, no offers (win-back, discounts, invite race).</summary>
+    public bool CryptoOff { get; set; }
+    public bool MorningOff { get; set; }
+    public bool PromosOff { get; set; }
     /// <summary>Secret key of the user's private web page (/me/{key}); null = not made yet.</summary>
     public string? WebKey { get; set; }
 
