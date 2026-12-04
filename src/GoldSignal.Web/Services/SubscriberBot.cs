@@ -784,7 +784,7 @@ public sealed class SubscriberBot(
         s.Symbol.StartsWith("XAG", StringComparison.OrdinalIgnoreCase) ? 5000 : IsCrypto(s) ? 1 : 100;
 
     /// <summary>BTC/ETH…: 1 coin per lot at most brokers.</summary>
-    public static bool IsCrypto(Signal s) => s.Symbol.StartsWith("BTC", StringComparison.OrdinalIgnoreCase) || s.Symbol.StartsWith("ETH", StringComparison.OrdinalIgnoreCase);
+    public static bool IsCrypto(Signal s) => SignalTexts.IsCrypto(s);
 
     /// <summary>The user's own lot size and money at risk for a signal, or nulls when no account size is set.</summary>
     public static (double? Lots, double? Risk) PersonalLots(Subscriber s, Signal signal, double? riskPct = null)
@@ -1702,7 +1702,12 @@ public sealed class SubscriberBot(
                 using var zoneScope = settings.UseZone(member.TimeZone);
                 var skipped = member.Journal.TryGetValue(signal.Id, out var took) && !took;
                 // Phase 59: how many of the user's own lots to close at TP1 / TP2.
-                if (!skipped && signal.Status != SignalStatus.Closed && PersonalLots(member, signal).Lots is { } lots)
+                if (!skipped && signal.Status != SignalStatus.Closed && IsCrypto(signal))
+                {
+                    if (oldTpHit < 1 && signal.TpHit >= 1) extra += MemberTools.CryptoCloseAdvice(signal, PersonalLots(member, signal).Risk, 1, lang);
+                    if (oldTpHit < 2 && signal.TpHit >= 2) extra += MemberTools.CryptoCloseAdvice(signal, PersonalLots(member, signal).Risk, 2, lang);
+                }
+                else if (!skipped && signal.Status != SignalStatus.Closed && PersonalLots(member, signal).Lots is { } lots)
                 {
                     if (oldTpHit < 1 && signal.TpHit >= 1) extra += MemberTools.CloseAdvice(lots, 1, lang);
                     if (oldTpHit < 2 && signal.TpHit >= 2) extra += MemberTools.CloseAdvice(lots, 2, lang);

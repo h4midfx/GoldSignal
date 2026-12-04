@@ -159,6 +159,23 @@ public class Phase52Tests : IDisposable
         Assert.Contains("all 0.01 lots", MemberTools.CloseAdvice(0.01, 1, "en"));
     }
 
+    [Fact]
+    public void Crypto_signals_show_usdt_risk_and_position_not_lots()
+    {
+        var btc = new Signal { Id = 3, Symbol = "BTC/USD", Side = Side.Buy, Entry = 100000, StopLoss = 99000, Tp1 = 102000, Tp2 = 103000, Tp3 = 104000 };
+        var c = SignalTexts.CryptoSize(10, btc.Entry, btc.StopLoss)!.Value;
+        Assert.Equal(0.01, c.Coins, 6);
+        Assert.Equal(1000, c.PositionUsdt, 3);
+        Assert.Equal(1, c.StopPct, 3);
+        var en = SignalTexts.NewSignal(btc, "en", lots: 0.02, riskMoney: 20);
+        Assert.Contains("risk <b>20 USDT</b>", en);
+        Assert.Contains("position <b>2000 USDT</b>", en);
+        Assert.DoesNotContain("lots", en);
+        Assert.Contains("Example: risk <b>10 USDT</b>", SignalTexts.NewSignal(btc, "en"));
+        Assert.Contains("close 1000 USDT", MemberTools.CryptoCloseAdvice(btc, 20, 1, "en"));
+        Assert.Equal("", MemberTools.CryptoCloseAdvice(btc, null, 1, "en"));
+    }
+
     // ------------------------------------------------ Phase 60: daily loss stop
 
     [Fact]

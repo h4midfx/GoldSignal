@@ -135,6 +135,20 @@ public static class MemberTools
                       $"\n\n📦 <b>Close {c} more lots</b>, keep {k} for TP3 and move your SL to TP1.");
     }
 
+    /// <summary>Phase 66: crypto partial close in USDT (50% of the position at TP1, 30% at TP2).</summary>
+    public static string CryptoCloseAdvice(Signal s, double? riskUsdt, int tp, string lang)
+    {
+        if (riskUsdt is not { } risk || CryptoSize(risk, s.Entry, s.StopLoss) is not { } c) return "";
+        var part = c.PositionUsdt * (tp == 1 ? 0.5 : 0.3);
+        var keep = c.PositionUsdt * (tp == 1 ? 0.5 : 0.2);
+        string N(double v) => v.ToString("0", CultureInfo.InvariantCulture);
+        return tp == 1
+            ? L(lang, $"\n\n💵 از پوزیشن {N(c.PositionUsdt)} USDT شما: <b>{N(part)} USDT ببندید</b>، {N(keep)} USDT بماند و حد ضرر را به ورود ببرید.",
+                      $"\n\n💵 Of your {N(c.PositionUsdt)} USDT position: <b>close {N(part)} USDT</b>, keep {N(keep)} USDT and move the stop to entry.")
+            : L(lang, $"\n\n💵 <b>{N(part)} USDT دیگر ببندید</b>، {N(keep)} USDT تا TP3 بماند و حد ضرر را به TP1 ببرید.",
+                      $"\n\n💵 <b>Close {N(part)} USDT more</b>, keep {N(keep)} USDT for TP3 and move the stop to TP1.");
+    }
+
     // ---------------------------------------------------------------- Phase 60: daily loss stop
 
     /// <summary>Losing signals this user got that closed since <paramref name="dayStartUtc"/> (skipped ones don't count).</summary>

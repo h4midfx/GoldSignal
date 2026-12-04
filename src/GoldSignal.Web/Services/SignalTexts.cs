@@ -34,6 +34,35 @@ public static class SignalTexts
 
     private static string P(double v, int digits = 2) => WebUtility.HtmlEncode(v.ToString("F" + digits, CultureInfo.InvariantCulture));
 
+    public static bool IsCrypto(Signal s) => s.Symbol.StartsWith("BTC", StringComparison.OrdinalIgnoreCase) || s.Symbol.StartsWith("ETH", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Crypto (USDT) size for a risk in USDT: how many coins, and the position value in USDT. Stop distance in
+    /// percent tells the leverage needed (position ÷ margin). Null when the stop is at the entry.
+    /// </summary>
+    public static (double Coins, double PositionUsdt, double StopPct)? CryptoSize(double riskUsdt, double entry, double stopLoss)
+    {
+        var dist = Math.Abs(entry - stopLoss);
+        if (dist <= 0 || entry <= 0 || riskUsdt <= 0) return null;
+        var coins = riskUsdt / dist;
+        return (coins, coins * entry, dist / entry * 100);
+    }
+
+    /// <summary>Phase 66: for BTC/ETH the size is said in USDT risk and USDT position (futures style), not in lots.</summary>
+    public static string CryptoSizeLine(Signal s, double? riskUsdt, string lang)
+    {
+        var example = riskUsdt is null;
+        var risk = riskUsdt ?? 10;
+        if (CryptoSize(risk, s.Entry, s.StopLoss) is not { } c) return "";
+        var coin = Market(s).Replace("USDT", "").Replace("USD", "");
+        string N(double v, string f) => v.ToString(f, CultureInfo.InvariantCulture);
+        var line = L(lang,
+            $"💵 {(example ? "مثال: " : "")}ریسک <b>{N(risk, "0.##")} USDT</b> ← اندازهٔ پوزیشن <b>{N(c.PositionUsdt, "0")} USDT</b> ({N(c.Coins, "0.#####")} {coin})، فاصلهٔ حد ضرر {N(c.StopPct, "0.##")}٪",
+            $"💵 {(example ? "Example: " : "")}risk <b>{N(risk, "0.##")} USDT</b> → position <b>{N(c.PositionUsdt, "0")} USDT</b> ({N(c.Coins, "0.#####")} {coin}), stop {N(c.StopPct, "0.##")}% away");
+        if (example) line += L(lang, "\n(ریسک خودتان را با «📦 حجم لات من» بدهید؛ مثلاً حساب 100 و ریسک 2 یعنی 2 USDT)", "\n(Set your own risk with «📦 My lot size», e.g. account 100 and risk 2 = 2 USDT)");
+        return line;
+    }
+
     public static string Market(Signal s) => string.IsNullOrEmpty(s.Symbol) ? "XAUUSD" : s.Symbol.Replace("/", "");
 
     /// <summary>The new-signal message for a subscriber. lots/riskMoney: from the user's own account size, if set.</summary>
@@ -52,7 +81,8 @@ public static class SignalTexts
             sb.AppendLine($"TP1: <code>{P(s.Tp1, d)}</code> (close 50%)");
             sb.AppendLine($"TP2: <code>{P(s.Tp2, d)}</code> (close 30%)");
             sb.AppendLine($"TP3: <code>{P(s.Tp3, d)}</code> (close 20%)");
-            if (lots is { } l && riskMoney is { } m) sb.AppendLine($"📦 Your size: <b>{l.ToString("0.00", CultureInfo.InvariantCulture)} lots</b> (risk ${m.ToString("0.00", CultureInfo.InvariantCulture)})");
+            if (IsCrypto(s)) sb.AppendLine(CryptoSizeLine(s, riskMoney, lang));
+            else if (lots is { } l && riskMoney is { } m) sb.AppendLine($"📦 Your size: <b>{l.ToString("0.00", CultureInfo.InvariantCulture)} lots</b> (risk ${m.ToString("0.00", CultureInfo.InvariantCulture)})");
             else sb.AppendLine("📦 Set your account size for your own lot size: /lot");
             sb.AppendLine($"Score: {s.Score}/100\n\nWhy:");
             foreach (var r in s.Reasons) sb.AppendLine("• " + ReasonsEn.GetValueOrDefault(r, r));
@@ -67,7 +97,8 @@ public static class SignalTexts
             sb.AppendLine($"حد سود ۱: <code>{P(s.Tp1, d)}</code> (بستن ۵۰٪)");
             sb.AppendLine($"حد سود ۲: <code>{P(s.Tp2, d)}</code> (بستن ۳۰٪)");
             sb.AppendLine($"حد سود ۳: <code>{P(s.Tp3, d)}</code> (بستن ۲۰٪)");
-            if (lots is { } l && riskMoney is { } m) sb.AppendLine($"📦 حجم شما: <b>{l.ToString("0.00", CultureInfo.InvariantCulture)} لات</b> (ریسک {m.ToString("0.00", CultureInfo.InvariantCulture)}$)");
+            if (IsCrypto(s)) sb.AppendLine(CryptoSizeLine(s, riskMoney, lang));
+            else if (lots is { } l && riskMoney is { } m) sb.AppendLine($"📦 حجم شما: <b>{l.ToString("0.00", CultureInfo.InvariantCulture)} لات</b> (ریسک {m.ToString("0.00", CultureInfo.InvariantCulture)}$)");
             else sb.AppendLine("📦 برای حجم لات مخصوص خودتان، اندازهٔ حساب را بدهید: /lot");
             sb.AppendLine($"امتیاز: {s.Score}/100\n\nدلایل:");
             foreach (var r in s.Reasons) sb.AppendLine("• " + TelegramNotifier.ReasonsDari.GetValueOrDefault(r, r));
