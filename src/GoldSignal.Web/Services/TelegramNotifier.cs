@@ -196,7 +196,8 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         return $"{demo}سیگنال #{s.Id}{(s.PriceDigits == 3 ? " " + SignalTexts.Market(s) : "")} ({side} از {P(s.Entry, s.PriceDigits)})\n{text}{result}";
     }
 
-    public async Task SendUpdateAsync(Signal s, string text, CancellationToken ct)
+    /// <param name="channelBadge">Phase 72: the 30-day win-rate line, added to channel posts of finished signals.</param>
+    public async Task SendUpdateAsync(Signal s, string text, CancellationToken ct, string? channelBadge = null)
     {
         var message = UpdateMessage(s, text);
         // In your own chat: a button to save your own close price, until you have.
@@ -204,8 +205,9 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
             ? CloseButton(s.Id) : null);
         if (GroupChat is { } group && !s.IsDemo) await SendAsync(message, ct, chatId: group);
         if (!HasChannel) return;
-        if (!ChannelTeaser) await SendAsync(message, ct, chatId: options.Value.TelegramChannelId);
-        else if (!s.IsDemo) await SendAsync(TeaserUpdate(s, text, await BotUsernameAsync(ct)), ct, chatId: options.Value.TelegramChannelId);
+        var badge = channelBadge is { Length: > 0 } && !s.IsOpen ? "\n\n" + channelBadge : "";
+        if (!ChannelTeaser) await SendAsync(message + badge, ct, chatId: options.Value.TelegramChannelId);
+        else if (!s.IsDemo) await SendAsync(TeaserUpdate(s, text, await BotUsernameAsync(ct)) + badge, ct, chatId: options.Value.TelegramChannelId);
     }
 
     /// <summary>The Dari message for a change in a signal's state, or null when there is nothing to say.</summary>
@@ -354,6 +356,22 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         if (replyMarkupJson is not null) body["reply_markup"] = System.Text.Json.JsonDocument.Parse(replyMarkupJson).RootElement;
         var result = await CallAsync("sendMessage", body, ct);
         return result is not null;
+    }
+
+    /// <summary>Phase 69: downloads a file a user sent (getFile), at most 8 MB. Null on any failure.</summary>
+    public async Task<byte[]?> DownloadFileAsync(string fileId, CancellationToken ct)
+    {
+        if (await CallAsync("getFile", new { file_id = fileId }, ct) is not { } f || !f.TryGetProperty("file_path", out var path)) return null;
+        if (f.TryGetProperty("file_size", out var size) && size.GetInt64() > 8_000_000) return null;
+        try
+        {
+            return await http.GetByteArrayAsync($"https://api.telegram.org/file/bot{options.Value.TelegramBotToken}/{path.GetString()}", ct);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            log.LogWarning("Could not download a Telegram file: {Message}", ex.Message);
+            return null;
+        }
     }
 
     public Task SendPhotoToChatAsync(long chatId, byte[] png, string caption, CancellationToken ct, bool silent = false) =>

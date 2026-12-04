@@ -165,6 +165,17 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
         return sb.ToString();
     }
 
+    /// <summary>Phase 72: "🏅 last 30 days: 62% wins in 21 trades, +14.5R" for channel result posts (null with under 5 trades).</summary>
+    public static string? Badge(IEnumerable<Signal> all, DateTime nowUtc)
+    {
+        var closed = all.Where(s => RiskRules.Counts(s) && s.Status == SignalStatus.Closed && s.ResultR is not null && s.ClosedUtc > nowUtc.AddDays(-30)).ToList();
+        var decided = closed.Where(s => Math.Abs(s.ResultR!.Value) > 0.05).ToList();
+        if (decided.Count < 5) return null;
+        var wins = decided.Count(s => s.ResultR > 0);
+        var total = closed.Sum(s => s.ResultR!.Value);
+        return $"🏅 ۳۰ روز گذشته: <b>{100.0 * wins / decided.Count:0}٪ برد</b> در {decided.Count} معامله، جمع {total.ToString("+0.#;-0.#;0", CultureInfo.InvariantCulture)}R (همه شمرده شده)";
+    }
+
     public static string BestCaption(Signal s, string botLink)
     {
         static string P(double x) => x.ToString("0.##", CultureInfo.InvariantCulture);

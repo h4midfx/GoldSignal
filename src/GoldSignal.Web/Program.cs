@@ -293,6 +293,16 @@ app.MapGet("/admin/users", (SubscriberStore subs, AutoTradeStore autoAccounts, B
     var rows = UserActivity.Rows(subs.All().Where(u => u.ChatId != adminId), now);
     return Results.Content(UserActivity.Html(rows, UserActivity.Summary(rows, autoAccounts.All().Select(a => a.ChatId), now), settings, now), "text/html; charset=utf-8");
 });
+// Phase 74: CSV downloads for Excel (not public paths, so the web password protects them once online).
+static IResult CsvFile(string csv, string name) =>
+    Results.File(System.Text.Encoding.UTF8.GetPreamble().Concat(System.Text.Encoding.UTF8.GetBytes(csv)).ToArray(), "text/csv; charset=utf-8", name);
+app.MapGet("/admin/users.csv", (SubscriberStore subs, IOptions<AppOptions> o) =>
+{
+    var adminId = long.TryParse(o.Value.TelegramChatId, out var id) ? id : 0;
+    return CsvFile(AdminDashboard.UsersCsv(subs.All().Where(u => u.ChatId != adminId), DateTime.UtcNow), $"users-{DateTime.UtcNow:yyyy-MM-dd}.csv");
+});
+app.MapGet("/admin/payments.csv", (SubscriberStore subs) =>
+    CsvFile(AdminDashboard.PaymentsCsv(subs.Payments(), subs.All()), $"payments-{DateTime.UtcNow:yyyy-MM-dd}.csv"));
 // A subscriber's private page (the long random key is the only access check; same answer for wrong and blocked keys).
 // Phase 40: the subscriber page as a Telegram mini app (Telegram signs who the user is).
 app.MapGet("/app", () => Results.Content(MiniApp.Shell, "text/html; charset=utf-8"));

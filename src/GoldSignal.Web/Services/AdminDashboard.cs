@@ -58,7 +58,7 @@ public static class AdminDashboard
         sb.Append("td,th{padding:7px 9px;border-bottom:1px solid #262a33;text-align:right}th{color:#9aa;font-weight:normal}");
         sb.Append(".pos{color:#66bb6a}.neg{color:#ef5350}a{color:#f5c542}nav a{margin-left:14px}</style></head><body>");
         sb.Append("<h1>👑 داشبورد مدیر GoldSignal</h1>");
-        sb.Append("<nav><a href=\"/\">چارت</a><a href=\"/admin/users\">کاربران</a><a href=\"/status.html\">وضعیت عمومی</a><a href=\"/track\">ثبت سیگنال‌ها</a></nav>");
+        sb.Append("<nav><a href=\"/\">چارت</a><a href=\"/admin/users\">کاربران</a><a href=\"/status.html\">وضعیت عمومی</a><a href=\"/track\">ثبت سیگنال‌ها</a><a href=\"/admin/users.csv\">⬇️ کاربران CSV</a><a href=\"/admin/payments.csv\">⬇️ پرداخت‌ها CSV</a></nav>");
 
         sb.Append("<h2>ربات</h2><div class=\"grid\">");
         sb.Append(Card("وضعیت", alive ? "✅ زنده" : "⛔ بررسی کنید",
@@ -96,5 +96,42 @@ public static class AdminDashboard
         foreach (var (name, value) in d.Strategy) sb.Append($"<tr><td>{H(name)}</td><td>{H(value)}</td></tr>");
         sb.Append("</table><p style=\"color:#9aa;font-size:12px\">تغییرات از تلگرام: 📊 → ⚙️ تنظیمات استراتژی. این صفحه هر دقیقه تازه می‌شود.</p></body></html>");
         return sb.ToString();
+    }
+
+    // ---------------------------------------------------------------- Phase 74: CSV exports
+
+    /// <summary>One CSV cell: quoted when needed; a leading = + - @ is made harmless for Excel.</summary>
+    public static string Cell(object? value)
+    {
+        var s = value switch
+        {
+            null => "",
+            DateTime d => d.ToString("yyyy-MM-dd HH:mm", System.Globalization.CultureInfo.InvariantCulture),
+            IFormattable f => f.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
+            _ => value.ToString() ?? "",
+        };
+        if (s.Length > 0 && "=+-@\t\r".Contains(s[0]) && value is string) s = "'" + s;
+        return s.IndexOfAny([',', '"', '\n', '\r']) >= 0 ? "\"" + s.Replace("\"", "\"\"") + "\"" : s;
+    }
+
+    private static string Csv(IEnumerable<object?[]> rows) =>
+        string.Join("\r\n", rows.Select(r => string.Join(",", r.Select(Cell)))) + "\r\n";
+
+    public static string UsersCsv(IEnumerable<Subscriber> users, DateTime nowUtc) => Csv(
+        new[] { new object?[] { "chat_id", "name", "username", "lang", "joined_utc", "last_seen_utc", "credits", "vip_until_utc", "vip_now", "stars_paid", "usd_paid", "signals_received", "referred_by", "blocked", "gone" } }
+        .Concat(users.OrderBy(u => u.JoinedUtc).Select(u => new object?[]
+        {
+            u.ChatId, u.Name, u.Username, u.Lang, u.JoinedUtc, u.LastSeenUtc, u.Credits, u.VipUntilUtc, u.IsVip(nowUtc) ? "yes" : "no",
+            u.StarsPaid, u.UsdPaid, u.SignalsReceived, u.ReferredBy, u.Blocked ? "yes" : "no", u.Gone ? "yes" : "no",
+        })));
+
+    public static string PaymentsCsv(IEnumerable<Payment> payments, IEnumerable<Subscriber> users)
+    {
+        var names = users.ToDictionary(u => u.ChatId, u => u.Display);
+        return Csv(new[] { new object?[] { "id", "created_utc", "chat_id", "user", "method", "package", "stars", "usd", "status", "reference", "note" } }
+            .Concat(payments.OrderBy(p => p.CreatedUtc).Select(p => new object?[]
+            {
+                p.Id, p.CreatedUtc, p.ChatId, names.GetValueOrDefault(p.ChatId), p.Method, p.PackageId, p.Stars, p.Usd, p.Status, p.Reference, p.Note,
+            })));
     }
 }

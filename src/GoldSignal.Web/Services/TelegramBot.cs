@@ -624,7 +624,11 @@ public sealed class TelegramBot(
         var from = cb.GetProperty("from").GetProperty("id").GetInt64().ToString(CultureInfo.InvariantCulture);
         var data = cb.TryGetProperty("data", out var d) ? d.GetString() ?? "" : "";
         string note = "";
-        if (data.StartsWith("sp:") && from == options.Value.TelegramChatId && data.Split(':') is [_, "r" or "c", var spId] && int.TryParse(spId, out var ticketId))
+        if (data.StartsWith("sp:") && from == options.Value.TelegramChatId && data.Split(':') is [_, "ai" or "as", var aiId] && int.TryParse(aiId, out var aiTicket))
+        {
+            note = await subscribers.SupportAiAsync(aiTicket, data.StartsWith("sp:as:"), ct); // Phase 75
+        }
+        else if (data.StartsWith("sp:") && from == options.Value.TelegramChatId && data.Split(':') is [_, "r" or "c", var spId] && int.TryParse(spId, out var ticketId))
         {
             if (data[3] == 'r')
             {

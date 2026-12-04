@@ -104,11 +104,19 @@ public sealed class SignalWorker(
                 var (oldStatus, oldTp) = (sig.Status, sig.TpHit);
                 var changed = SignalTracker.Update(sig, marketCandles);
                 if (blackout is not null) changed |= SignalTracker.CancelPending(sig, now, "news");
+                // Phase 71: "almost at TP1" / "trail the stop" notes (once each) to the members who got the signal.
+                if (!changed && sig.Status == SignalStatus.Active && marketCandles.Count > 0
+                    && MemberTools.ProgressNote(sig, marketCandles[^1].Close) is { } note)
+                {
+                    if (note == "tp1") sig.NearTp1Noted = true; else sig.NearTp3Noted = true;
+                    store.Update(sig);
+                    await subscribers.SendProgressNoteAsync(sig, note, ct);
+                }
                 if (!changed) continue;
                 store.Update(sig);
                 if (TelegramNotifier.DescribeChange(oldStatus, oldTp, sig) is { } text)
                 {
-                    await telegram.SendUpdateAsync(sig, text, ct);
+                    await telegram.SendUpdateAsync(sig, text, ct, sig.IsOpen ? null : ReportService.Badge(store.GetAll(), now));
                     if (await subscribers.BroadcastUpdateAsync(sig, oldStatus, oldTp, ct)) store.Update(sig); // refund recorded
                     await AutoTradeAsync(() => autoTrader.OnUpdateAsync(sig, ct));
                 }
@@ -199,6 +207,19 @@ public sealed class SignalWorker(
                         await telegram.SendChannelPhotoAsync(ChartImage.RenderEquity(month.Points, null, month.StartUtc), month.Caption, ct);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Could not post the monthly picture"); }
+            }
+
+            // Phase 68: Sunday evening, the AI's outlook for the week ahead goes to VIP members.
+            if (ai.Enabled && !provider.IsDemo && botSettings.TryClaimWeeklyOutlook(now))
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        if (await ai.WeeklyOutlookAsync(ct) is { } outlook) await subscribers.SendWeeklyOutlookAsync(outlook, ct);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "AI weekly outlook failed"); }
+                }, ct);
             }
 
             try { await subscribers.SendDailyMessagesAsync(now, events, ct); }

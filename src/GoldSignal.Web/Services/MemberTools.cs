@@ -14,17 +14,20 @@ public static class MemberTools
 {
     // ---------------------------------------------------------------- Phase 54: personal journal
 
-    public static string JournalButtons(long signalId, string lang) => System.Text.Json.JsonSerializer.Serialize(new
+    /// <summary>Phase 54 journal buttons; Phase 67 adds «🧠 Why this signal?» when the AI is on.</summary>
+    public static string JournalButtons(long signalId, string lang, bool ai = false)
     {
-        inline_keyboard = new[]
+        var rows = new List<object[]>
         {
-            new[]
+            new object[]
             {
                 new { text = L(lang, "✅ گرفتم", "✅ I took it"), callback_data = $"uj:t:{signalId}" },
                 new { text = L(lang, "❌ نگرفتم", "❌ Skipped"), callback_data = $"uj:s:{signalId}" },
             },
-        },
-    });
+        };
+        if (ai) rows.Add([new { text = L(lang, "🧠 چرا این سیگنال؟ (AI)", "🧠 Why this signal? (AI)"), callback_data = $"ai:why:{signalId}" }]);
+        return System.Text.Json.JsonSerializer.Serialize(new { inline_keyboard = rows });
+    }
 
     private static string R(double v) => v.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture) + "R";
 
@@ -75,6 +78,83 @@ public static class MemberTools
             }
         }
         return sb.ToString();
+    }
+
+    // ---------------------------------------------------------------- Phase 70: weekly leaderboard
+
+    /// <summary>A name that is not fully shown: first letter + *** + the last 2 digits of the chat ID.</summary>
+    public static string Mask(Subscriber u)
+    {
+        var n = u.Name.Trim();
+        var first = n.Length == 0 || char.IsSurrogate(n[0]) || !char.IsLetterOrDigit(n[0]) ? "★" : n[..1];
+        return first + "***" + (Math.Abs(u.ChatId) % 100).ToString("00", CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Members ranked by the R of the trades they marked «✅ I took it» that closed since <paramref name="fromUtc"/>.</summary>
+    public static List<(Subscriber User, double R, int Trades)> Ranking(IEnumerable<Subscriber> users, IEnumerable<Signal> all, DateTime fromUtc)
+    {
+        var closed = all.Where(s => !s.IsDemo && s.Status == SignalStatus.Closed && s.ResultR is not null && s.ClosedUtc >= fromUtc)
+            .ToDictionary(s => s.Id, s => s.ResultR!.Value);
+        return users
+            .Select(u => (User: u, List: u.Journal.Where(j => j.Value && closed.ContainsKey(j.Key)).Select(j => closed[j.Key]).ToList()))
+            .Where(x => x.List.Count > 0)
+            .Select(x => (x.User, R: Math.Round(x.List.Sum(), 2), Trades: x.List.Count))
+            .OrderByDescending(x => x.R).ThenByDescending(x => x.Trades).ToList();
+    }
+
+    public static string LeaderboardText(IEnumerable<Subscriber> users, IEnumerable<Signal> all, DateTime fromUtc, long viewer, string lang)
+    {
+        var rank = Ranking(users, all, fromUtc);
+        var sb = new StringBuilder(L(lang, "🏆 <b>جدول ۷ روز گذشته</b>\n", "🏆 <b>Last 7 days leaderboard</b>\n"));
+        sb.AppendLine(L(lang, "<i>فقط معامله‌هایی که با «✅ گرفتم» ثبت شده‌اند؛ نام‌ها نیمه‌پنهان.</i>\n",
+                              "<i>Only trades marked «✅ I took it»; names are partly hidden.</i>\n"));
+        if (rank.Count == 0)
+        {
+            sb.AppendLine(L(lang, "هنوز کسی این هفته معامله‌ای ثبت نکرده. زیر سیگنال‌ها «✅ گرفتم» را بزنید تا در جدول باشید.",
+                                  "Nobody has marked a closed trade this week yet. Tap «✅ I took it» under signals to be on the board."));
+            return sb.ToString();
+        }
+        string[] medals = ["🥇", "🥈", "🥉"];
+        for (var i = 0; i < Math.Min(10, rank.Count); i++)
+        {
+            var (u, r, n) = rank[i];
+            var me = u.ChatId == viewer ? L(lang, " ← شما", " ← you") : "";
+            sb.AppendLine($"{(i < 3 ? medals[i] : $"{i + 1}.")} {Mask(u)} — <b>{R(r)}</b> ({n}){me}");
+        }
+        var mine = rank.FindIndex(x => x.User.ChatId == viewer);
+        if (mine >= 10) sb.AppendLine($"…\n{mine + 1}. {Mask(rank[mine].User)} — <b>{R(rank[mine].R)}</b> ({rank[mine].Trades})" + L(lang, " ← شما", " ← you"));
+        else if (mine < 0) sb.AppendLine(L(lang, "\nشما این هفته معامله‌ای ثبت نکرده‌اید.", "\nYou have no marked trades this week."));
+        return sb.ToString();
+    }
+
+    // ---------------------------------------------------------------- Phase 71: breakeven / trailing reminders
+
+    /// <summary>
+    /// "tp1" when an open trade is 70% of the way to TP1 (get ready to close half and move the stop to entry),
+    /// "tp3" when it is 70% of the way from TP2 to TP3 (trail the stop). Each only once per signal.
+    /// </summary>
+    public static string? ProgressNote(Signal s, double price)
+    {
+        if (s.Status != SignalStatus.Active || s.IsDemo) return null;
+        double from, to;
+        string key;
+        if (s.TpHit == 0 && !s.NearTp1Noted) { from = s.Entry; to = s.Tp1; key = "tp1"; }
+        else if (s.TpHit == 2 && !s.NearTp3Noted) { from = s.Tp2; to = s.Tp3; key = "tp3"; }
+        else return null;
+        var span = to - from; // negative for a sell, so the ratio works for both sides
+        if (Math.Abs(span) < 1e-9) return null;
+        var progress = (price - from) / span;
+        return progress >= 0.7 && progress < 1 ? key : null;
+    }
+
+    public static string ProgressText(Signal s, string note, string lang)
+    {
+        var head = $"⏳ #{s.Id} {Market(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")}";
+        return note == "tp1"
+            ? L(lang, $"{head} — <b>نزدیک TP1</b> ({s.Tp1.ToString("0.##", CultureInfo.InvariantCulture)}).\nآماده باشید: وقتی TP1 خورد، نیمی را ببندید و حد ضرر را به نقطهٔ ورود ببرید (بریک‌ایون) تا معامله بی‌خطر شود.",
+                      $"{head} — <b>close to TP1</b> ({s.Tp1.ToString("0.##", CultureInfo.InvariantCulture)}).\nGet ready: when TP1 hits, close half and move your stop to entry (breakeven) so the trade can't lose.")
+            : L(lang, $"{head} — <b>نزدیک TP3</b> ({s.Tp3.ToString("0.##", CultureInfo.InvariantCulture)}).\nحد ضرر را پشت قیمت بکشید (تریلینگ)، مثلاً به TP2، تا بیشتر سود قفل شود.",
+                      $"{head} — <b>close to TP3</b> ({s.Tp3.ToString("0.##", CultureInfo.InvariantCulture)}).\nTrail your stop behind price, e.g. to TP2, to lock in more profit.");
     }
 
     // ---------------------------------------------------------------- Phase 56: targeted broadcast

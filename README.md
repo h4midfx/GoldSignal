@@ -285,3 +285,16 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **63 Watchdog** — `scripts\start-bot.ps1` restarts the bot after a crash *and* when it hangs (no answer for 5 minutes); log in `logs\watchdog.log`. `scripts\install-autostart.ps1` starts it with Windows.
 - **64 Inline menu with Back** — the keyboard has only «🏠 Menu» and «💎 Buy»; everything opens as inline buttons in the same message with «🔙 Main menu» / «🔙 Back».
 - **65 🧠 AI assistant (Claude)** — its own place in the menu, separate from signals. Members chat with it about gold and trading (it sees the live price, trend, open signals and news); 3 questions a day, 20 for VIP (`/sales aifree 3`, `/sales aivip 20`). About 30 minutes before every high-impact USD news, Claude (with web search) analyses the market and the news and explains what could happen; members get a silent note with a «📰 Read» button (`/sales ainews off`). Put your key in `appsettings.Local.json` as `"AnthropicApiKey"` (from console.anthropic.com); without a key the AI stays hidden. Model: Claude Opus 5.5 — each question costs roughly 1–3 cents, each news analysis a few cents plus web search.
+
+## Step 66–75 features (crypto USDT sizing, AI extras, leaderboard, gifts, CSV)
+
+- **66** BTCUSDT signals show your USDT risk and position size instead of lots; partial-close advice in USDT.
+- **67** «🧠 Why this signal? (AI)» button under every signal (only when the Anthropic key is set).
+- **68** AI weekly outlook: every Sunday from 18:00 (bot time) it goes quietly to VIP members; also in 🧠 → «🗓 AI weekly outlook».
+- **69** In the AI chat, send a chart screenshot (with or without a question): the AI comments on it.
+- **70** «🏆 Weekly leaderboard» in 📒 My trades: members ranked by the R of trades they marked «✅ I took it» (names partly hidden).
+- **71** Reminders: when a trade is 70% of the way to TP1 (get ready to move SL to breakeven) and to TP3 (trail the stop). Not sent to members who skipped it.
+- **72** Channel posts of closed signals end with a 30-day win-rate badge (from 5 decided trades).
+- **73** 💎 Buy → «🎁 Buy as a gift»: after paying with Stars the buyer gets a one-time link (`?start=gift_CODE`, 90 days) for a friend; the buyer is told when it is used.
+- **74** Dashboard links: `/admin/users.csv` and `/admin/payments.csv` (open in Excel).
+- **75** Support tickets have «🧠 پیش‌نویس AI»: the AI writes a reply draft, «✅ همین را بفرست» sends it.

@@ -175,6 +175,18 @@ public sealed class SubscriberBot(
             return;
         }
 
+        // Phase 69: a chart screenshot in the AI chat → the AI comments on it.
+        if (msg.TryGetProperty("photo", out var photos) && photos.ValueKind == JsonValueKind.Array && photos.GetArrayLength() > 0 && ai.Enabled)
+        {
+            if (ai.IsChatting(chatId))
+                await AiPhotoAsync(sub, photos[photos.GetArrayLength() - 1].GetProperty("file_id").GetString() ?? "", Str(msg, "caption").Trim(), ct);
+            else
+                await tg.SendToAsync(chatId, L(sub.Lang, "🧠 می‌خواهید AI این چارت را تحلیل کند؟ اول «💬 سوال بپرسید» را بزنید، بعد عکس را بفرستید.",
+                    "🧠 Want the AI to look at this chart? Tap «💬 Ask a question» first, then send the picture."), ct,
+                    JsonSerializer.Serialize(new { inline_keyboard = new[] { new[] { new { text = L(sub.Lang, "💬 سوال بپرسید", "💬 Ask a question"), callback_data = "ai:chat" } } } }));
+            return;
+        }
+
         var messageId = msg.TryGetProperty("message_id", out var mid) ? mid.GetInt64() : 0;
         if (await autoBot.HandleTextAsync(chatId, messageId, text, ct)) return;
         if (await propBot.HandleTextAsync(chatId, text, ct)) return;
@@ -251,7 +263,15 @@ public sealed class SubscriberBot(
             return;
         }
         string? reply;
-        if (command == "/start") reply = Welcome(sub, isNew);
+        // Phase 73: /start gift_CODE from a gift link → the code is used right away.
+        string? giftNote = null;
+        if (command == "/start" && text.Split(' ', StringSplitOptions.RemoveEmptyEntries) is [_, var startArg] && startArg.StartsWith("gift_"))
+        {
+            giftNote = Promo(chatId, "/promo " + startArg[5..], sub.Lang);
+            sub = subs.Get(chatId) ?? sub;
+            if (giftNote.StartsWith("✅")) await ThankGiftBuyerAsync(startArg[5..].ToUpperInvariant(), sub, ct);
+        }
+        if (command == "/start") reply = (giftNote is null ? "" : "🎁 " + giftNote + "\n\n") + Welcome(sub, isNew);
         else if (command == "/buy" || Is(BtnBuy)) reply = null;
         else if (command == "/me" || Is(BtnMe)) reply = Me(sub);
         else if (command == "/signal" || Is(BtnLast)) reply = LastSignal(sub);
@@ -359,6 +379,7 @@ public sealed class SubscriberBot(
                 ? new { text = L(lang, "🚪 پایان چت AI", "🚪 End AI chat"), callback_data = "ai:stop" }
                 : new { text = L(lang, "💬 سوال بپرسید", "💬 Ask a question"), callback_data = "ai:chat" } },
             new[] { new { text = L(lang, "📰 تحلیل AI خبر مهم", "📰 AI news analysis"), callback_data = "ai:news" } },
+            new[] { new { text = L(lang, "🗓 دید هفتگی AI (VIP)", "🗓 AI weekly outlook (VIP)"), callback_data = "ai:outlook" } },
         },
     }), lang);
 
@@ -407,11 +428,88 @@ public sealed class SubscriberBot(
                 else text = L(lang, "📰 فعلاً خبر مهم دالر در تقویم نیست.", "📰 No big USD news in the calendar right now.");
                 await ShowAsync(chatId, text, WithBack(null, lang, "m:ai"), ct);
                 return "";
+            case "outlook":
+                if (!sub.IsVip(DateTime.UtcNow) && chatId != AdminId)
+                {
+                    await ShowAsync(chatId, L(lang, "🗓 <b>دید هفتگی AI</b> مخصوص اعضای VIP است: هر یکشنبه شب، AI روند طلا، سطح‌های مهم و خبرهای هفتهٔ آینده را جمع‌بندی می‌کند.",
+                        "🗓 The <b>AI weekly outlook</b> is for VIP members: every Sunday evening the AI sums up gold's trend, key levels and next week's news."),
+                        WithBack(JsonSerializer.Serialize(new { inline_keyboard = new[] { new[] { new { text = L(lang, "💎 خرید VIP", "💎 Get VIP"), callback_data = "m:buy" } } } }), lang, "m:ai"), ct);
+                    return "";
+                }
+                var o = ai.LastOutlook;
+                var outlookText = o is not null && o.MadeUtc > DateTime.UtcNow.AddDays(-8)
+                    ? L(lang, $"🗓 <b>دید هفتگی AI</b> — {settings.Date(o.MadeUtc)}\n\n{o.Fa}", $"🗓 <b>AI weekly outlook</b> — {settings.Date(o.MadeUtc)}\n\n{o.En}") + L(lang, "\n\n<i>تحلیل است، نه سیگنال.</i>", "\n\n<i>Analysis, not a signal.</i>")
+                    : L(lang, "🗓 دید این هفته هنوز آماده نیست. هر یکشنبه شب برایتان فرستاده می‌شود.", "🗓 This week's outlook is not ready yet. It is sent every Sunday evening.");
+                await ShowAsync(chatId, outlookText, WithBack(null, lang, "m:ai"), ct);
+                return "";
         }
         return "";
     }
 
-    private async Task AiAnswerAsync(Subscriber sub, string question, CancellationToken ct)
+    /// <summary>Phase 67: «🧠 Why this signal?» — the AI explains the setup as a new message under the signal.</summary>
+    private string AiWhy(long chatId, long signalId, CancellationToken ct)
+    {
+        if (subs.Get(chatId) is not { } sub) return "";
+        var lang = sub.Lang;
+        if (!ai.Enabled) return L(lang, "AI خاموش است", "The AI is off");
+        if (signals.Get(signalId) is not { IsDemo: false } sig || !(sig.SentTo.Contains(chatId) || chatId == AdminId))
+            return L(lang, "این سیگنال پیدا نشد", "Signal not found");
+        _edit.Value = null; // the signal message stays; the answer is a new message
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await tg.CallAsync("sendChatAction", new { chat_id = chatId, action = "typing" }, ct);
+                var text = await ai.ExplainSignalAsync(sig, lang, ct);
+                await tg.SendToAsync(chatId, text is null
+                    ? L(lang, "🧠 AI الان جواب نداد؛ کمی بعد دوباره امتحان کنید.", "🧠 The AI did not answer; please try again in a moment.")
+                    : L(lang, $"🧠 <b>چرا سیگنال #{sig.Id}؟</b>\n\n", $"🧠 <b>Why signal #{sig.Id}?</b>\n\n") + text +
+                      L(lang, "\n\n<i>توضیح AI است؛ ممکن است اشتباه کند.</i>", "\n\n<i>An AI explanation; it can be wrong.</i>"), ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "AI signal explanation failed"); }
+        }, ct);
+        return L(lang, "🧠 در حال فکر…", "🧠 Thinking…");
+    }
+
+    /// <summary>Phase 69: a screenshot sent in the AI chat.</summary>
+    private async Task AiPhotoAsync(Subscriber sub, string fileId, string caption, CancellationToken ct)
+    {
+        var image = fileId.Length > 0 ? await tg.DownloadFileAsync(fileId, ct) : null;
+        if (image is null)
+        {
+            await tg.SendToAsync(sub.ChatId, L(sub.Lang, "❌ عکس دریافت نشد (حداکثر ۸ مگابایت). دوباره بفرستید.", "❌ Could not get the picture (max 8 MB). Please send it again."), ct, AiButtons(sub.Lang, true));
+            return;
+        }
+        var question = caption.Length > 0 ? caption
+            : "Look at this chart screenshot: what is the trend, the important levels and structure (SMC: break of structure, order blocks, liquidity), and what are the risks? This is not a signal request.";
+        await AiAnswerAsync(sub, question, ct, image);
+    }
+
+    /// <summary>Phase 68: Sunday evening, the AI's outlook for the week goes quietly to VIP members (and the admin).</summary>
+    public async Task SendWeeklyOutlookAsync(AiAssistant.Outlook o, CancellationToken ct)
+    {
+        await tg.SendToAsync(AdminId, "🗓 <b>دید هفتگی AI (برای VIP فرستاده شد)</b>\n\n" + o.Fa, ct, silent: true);
+        var now = DateTime.UtcNow;
+        foreach (var u in subs.All().Where(u => u.ChatId != AdminId && !u.Blocked && !u.Gone && u.IsVip(now)))
+        {
+            await tg.SendToAsync(u.ChatId, L(u.Lang, "🗓 <b>دید هفتهٔ آینده (AI، مخصوص VIP)</b>\n\n" + o.Fa, "🗓 <b>Next week's outlook (AI, VIP only)</b>\n\n" + o.En)
+                + L(u.Lang, "\n\n<i>تحلیل است، نه سیگنال.</i>", "\n\n<i>Analysis, not a signal.</i>"), ct, HomeButton(u.Lang), silent: true);
+            await Task.Delay(50, ct);
+        }
+    }
+
+    /// <summary>Phase 71: "almost at TP1 / TP3" note to the members who got the signal (not to those who skipped it).</summary>
+    public async Task SendProgressNoteAsync(Signal s, string note, CancellationToken ct)
+    {
+        foreach (var chatId in s.SentTo.Distinct())
+        {
+            if (subs.Get(chatId) is not { } u || (u.Journal.TryGetValue(s.Id, out var took) && !took)) continue;
+            await tg.SendToAsync(chatId, MemberTools.ProgressText(s, note, u.Lang), ct);
+            await Task.Delay(50, ct);
+        }
+    }
+
+    private async Task AiAnswerAsync(Subscriber sub, string question, CancellationToken ct, byte[]? image = null)
     {
         var lang = sub.Lang;
         if (ai.Left(sub.ChatId, AiLimit(sub)) <= 0)
@@ -423,7 +521,7 @@ public sealed class SubscriberBot(
         }
         if (question.Length > 1500) question = question[..1500];
         await tg.CallAsync("sendChatAction", new { chat_id = sub.ChatId, action = "typing" }, ct);
-        var answer = await ai.AskAsync(sub.ChatId, lang, question, ct);
+        var answer = await ai.AskAsync(sub.ChatId, lang, question, ct, image);
         var left = ai.Left(sub.ChatId, AiLimit(sub));
         await tg.SendToAsync(sub.ChatId, "🧠 " + answer + L(lang, $"\n\n<i>سوال باقی‌مانده امروز: {left}</i>", $"\n\n<i>Questions left today: {left}</i>"), ct, AiButtons(lang, true));
     }
@@ -491,12 +589,15 @@ public sealed class SubscriberBot(
             "history" => History(lang),
             "record" => Score(lang),
             "journal" => MemberTools.JournalText(sub, signals.GetAll(), lang),
+            "leaders" => MemberTools.LeaderboardText(subs.All().Where(u => u.ChatId != AdminId), signals.GetAll(), DateTime.UtcNow.AddDays(-7), chatId, lang),
             "invite" => await InviteAsync(sub, ct),
             "help" => Help(lang),
             _ => null,
         };
         if (text is null) return "";
         if (item == "home") markup = MainMenu(lang, ai.Enabled);
+        else if (item == "journal") markup = WithBack(LeadersButton(lang), lang);
+        else if (item == "leaders") markup = WithBack(null, lang, "m:journal");
         else if (item == "me" && myPage.LinkFor(chatId) is { } meLink && meLink.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             markup = WithBack(JsonSerializer.Serialize(new
             {
@@ -505,6 +606,11 @@ public sealed class SubscriberBot(
         await ShowAsync(chatId, text, markup ?? HomeButton(lang), ct);
         return "";
     }
+
+    private static string LeadersButton(string lang) => JsonSerializer.Serialize(new
+    {
+        inline_keyboard = new[] { new[] { new { text = L(lang, "🏆 جدول هفته", "🏆 Weekly leaderboard"), callback_data = "m:leaders" } } },
+    });
 
     /// <summary>Phase 54: «✅ I took it» / «❌ Skipped» under a signal; tapping again changes the answer.</summary>
     private string JournalTap(long chatId, long signalId, bool took, string lang)
@@ -615,7 +721,7 @@ public sealed class SubscriberBot(
         }
         if (what == "journal")
         {
-            await ShowAsync(chatId, MemberTools.JournalText(before, signals.GetAll(), before.Lang), WithBack(null, before.Lang, "us:open"), ct);
+            await ShowAsync(chatId, MemberTools.JournalText(before, signals.GetAll(), before.Lang), WithBack(LeadersButton(before.Lang), before.Lang, "us:open"), ct);
             return "";
         }
         if (what == "tz")
@@ -681,6 +787,50 @@ public sealed class SubscriberBot(
         var ok = await tg.SendToAsync(ticket.ChatId, L(lang, $"💬 <b>جواب پشتیبانی (#{ticket.Id})</b>\n\n", $"💬 <b>Support answer (#{ticket.Id})</b>\n\n") + Html(text.Trim()), ct,
             JsonSerializer.Serialize(new { inline_keyboard = new[] { new[] { new { text = L(lang, "💬 جواب دادن", "💬 Reply"), callback_data = $"sp:u:{ticket.Id}" } } } }));
         return ok ? $"✅ جواب #{ticket.Id} فرستاده شد." : "❌ نرسید (شاید کاربر ربات را بسته).";
+    }
+
+    /// <summary>Phase 75: sp:ai:{id} makes an AI reply draft for the admin; sp:as:{id} sends that draft to the user.</summary>
+    public async Task<string> SupportAiAsync(int ticketId, bool send, CancellationToken ct)
+    {
+        if (support.Get(ticketId) is not { } t) return "پیدا نشد";
+        if (send)
+        {
+            if (ai.Draft(ticketId) is not { } draft) return "اول پیش‌نویس بسازید";
+            await tg.SendToAsync(AdminId, await SupportAnswerAsync(ticketId, draft, ct), ct);
+            return "فرستاده شد";
+        }
+        if (!ai.Enabled) return "AI خاموش است (کلید Anthropic در appsettings.Local.json)";
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var draft = await ai.DraftSupportAsync(t, Lang(t.ChatId), ShopFacts(), ct);
+                await tg.SendToAsync(AdminId, draft is null ? $"🧠 AI برای #{ticketId} پیش‌نویسی نساخت." : $"🧠 <b>پیش‌نویس AI برای #{ticketId}</b>\n\n{Html(draft)}", ct,
+                    draft is null ? null : JsonSerializer.Serialize(new
+                    {
+                        inline_keyboard = new[] { new[]
+                        {
+                            new { text = "✅ همین را بفرست", callback_data = $"sp:as:{ticketId}" },
+                            new { text = "✍️ خودم می‌نویسم", callback_data = $"sp:r:{ticketId}" },
+                        } },
+                    }));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "AI support draft failed"); }
+        }, ct);
+        return "🧠 در حال نوشتن…";
+    }
+
+    /// <summary>What the AI may say about the shop (packages and prices).</summary>
+    private string ShopFacts()
+    {
+        var s = subs.Sales;
+        var sb = new StringBuilder();
+        foreach (var p in s.Packages)
+            sb.AppendLine($"- {p.Title}: {PackageWhat(p, "en")}, {p.Stars} Telegram Stars" +
+                          (p.CryptoUsd > 0 && s.CryptoWallet.Length > 0 ? $" or {p.CryptoUsd.ToString("0.##", CultureInfo.InvariantCulture)} USDT ({s.CryptoNetwork})" : ""));
+        sb.AppendLine("Stars payments activate at once; crypto payments are activated after the admin checks the transaction.");
+        sb.AppendLine("A package can also be bought as a gift for a friend (Buy → Gift). Signals are not financial advice.");
+        return sb.ToString();
     }
 
     /// <summary>sp:u:{id} from a user (write back); sp:r / sp:c from the admin are handled by the admin bot.</summary>
@@ -1331,12 +1481,68 @@ public sealed class SubscriberBot(
                 row.Add(new { text = $"💲 {p.UsdWith(pct).ToString("0.##", CultureInfo.InvariantCulture)} USDT", callback_data = $"buy:crypto:{p.Id}" });
             if (row.Count > 0) rows.Add(row.ToArray());
         }
+        if (sales.Packages.Any(p => p.Stars > 0))
+            rows.Add([new { text = L(lang, "🎁 خرید هدیه برای دوست", "🎁 Buy as a gift for a friend"), callback_data = "buy:giftmenu:x" }]);
         sb.AppendLine(L(lang, "\n⭐ Stars را مستقیم در تلگرام می‌خرید (کارت بانکی، Apple Pay، Google Pay).", "\n⭐ Stars are bought inside Telegram (card, Apple Pay, Google Pay)."));
         if (sales.CryptoWallet.Length > 0)
             sb.AppendLine(L(lang, $"💲 کریپتو: {Html(sales.CryptoNetwork)}، بعد از تأیید مدیر فعال می‌شود.", $"💲 Crypto: {Html(sales.CryptoNetwork)}, active after the admin checks it."));
         sb.AppendLine();
         sb.Append(Disclaimer(lang));
         await ShowAsync(chatId, sb.ToString(), WithBack(JsonSerializer.Serialize(new { inline_keyboard = rows }), lang), ct);
+    }
+
+    /// <summary>Phase 73: pay for someone else — after paying, the buyer gets a one-time link for the friend.</summary>
+    private async Task SendGiftShopAsync(long chatId, CancellationToken ct)
+    {
+        var lang = Lang(chatId);
+        var rows = subs.Sales.Packages.Where(p => p.Stars > 0)
+            .Select(p => new object[] { new { text = $"🎁 {p.Title} — ⭐ {p.Stars}", callback_data = $"buy:gift:{p.Id}" } }).ToList();
+        await ShowAsync(chatId, L(lang,
+            "🎁 <b>هدیه به دوست</b>\n\nیک بسته را انتخاب کنید و با Stars بپردازید. بعد یک <b>لینک یک‌بار مصرف</b> می‌گیرید که برای دوستتان می‌فرستید؛ با باز کردن آن، بسته برای او فعال می‌شود (۹۰ روز اعتبار).",
+            "🎁 <b>Gift for a friend</b>\n\nPick a package and pay with Stars. You then get a <b>one-time link</b> to send to your friend; opening it activates the package for them (valid 90 days)."),
+            WithBack(JsonSerializer.Serialize(new { inline_keyboard = rows }), lang, "m:buy"), ct);
+    }
+
+    private async Task OnGiftPaidAsync(long chatId, string payload, int stars, string charge, CancellationToken ct)
+    {
+        var pkg = subs.Sales.Packages.FirstOrDefault(p => p.Id == payload[5..]);
+        var (signalsAdd, days) = pkg is not null ? (pkg.Signals, pkg.Days) : (Math.Max(1, stars / 25), 0);
+        var now = DateTime.UtcNow;
+        var code = "GIFT" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(4));
+        var sales = subs.Sales;
+        sales.Promos.Add(new PromoCode { Code = code, Signals = signalsAdd, Days = days, MaxUses = 1, ExpiresUtc = now.AddDays(90) });
+        if (subs.UpdateSales(sales) is { } error) log.LogWarning("Could not save the gift code: {Error}", error);
+        var sub = subs.Change(chatId, s => s.StarsPaid += stars);
+        subs.AddPayment(new Payment
+        {
+            ChatId = chatId, Method = "stars", PackageId = "gift:" + (pkg?.Id ?? "?"), Stars = stars, Reference = charge, Status = "paid", CreatedUtc = now, Note = "gift " + code,
+        });
+        log.LogInformation("Gift bought: {Stars} Stars from {Chat}, code {Code}", stars, chatId, code);
+        var lang = sub?.Lang ?? "fa";
+        var what = days > 0 ? L(lang, $"{days} روز VIP", $"{days} VIP days") + (signalsAdd > 0 ? L(lang, $" + {signalsAdd} سیگنال", $" + {signalsAdd} signals") : "")
+                            : L(lang, $"{signalsAdd} سیگنال", $"{signalsAdd} signals");
+        var bot = await BotUsernameAsync(ct);
+        var link = bot is null ? null : $"https://t.me/{bot}?start=gift_{code}";
+        await tg.SendToAsync(chatId, L(lang, $"🎁 <b>هدیهٔ شما آماده است: {what}</b>\n\nاین لینک را برای دوستتان بفرستید (یک‌بار مصرف، ۹۰ روز اعتبار):\n",
+                                             $"🎁 <b>Your gift is ready: {what}</b>\n\nSend this link to your friend (one use, valid 90 days):\n")
+            + (link ?? "") + L(lang, $"\n\nیا دوستتان در ربات بنویسد: <code>/promo {code}</code>", $"\n\nOr your friend types in the bot: <code>/promo {code}</code>"), ct,
+            link is null ? HomeButton(lang) : WithBack(JsonSerializer.Serialize(new
+            {
+                inline_keyboard = new[] { new[] { new { text = L(lang, "📤 فرستادن برای دوست", "📤 Send to a friend"),
+                    url = $"https://t.me/share/url?url={Uri.EscapeDataString(link)}&text={Uri.EscapeDataString(L(lang, "🎁 هدیهٔ سیگنال طلا برای تو", "🎁 A gold signals gift for you"))}" } } },
+            }), lang));
+        await tg.SendToAsync(AdminId, $"🎁 فروش هدیه با Stars: {Html(sub?.Display ?? chatId.ToString(CultureInfo.InvariantCulture))} — {Html(pkg?.Title ?? payload)} — ⭐ {stars}\n" +
+                                      $"کد: <code>{code}</code>\nبازپرداخت: <code>/refund {Html(charge)}</code>", ct);
+        await RewardReferralAsync(chatId, ct);
+    }
+
+    /// <summary>The friend opened the gift link: tell the buyer.</summary>
+    private async Task ThankGiftBuyerAsync(string code, Subscriber friend, CancellationToken ct)
+    {
+        var pay = subs.Payments().FirstOrDefault(p => p.Note == "gift " + code);
+        if (pay is null || pay.ChatId == friend.ChatId) return;
+        await tg.SendToAsync(pay.ChatId, L(Lang(pay.ChatId), $"🎁 هدیهٔ شما فعال شد ({Html(friend.Name.Length > 0 ? friend.Name : "دوست شما")}). ممنون!",
+            $"🎁 Your gift was activated ({Html(friend.Name.Length > 0 ? friend.Name : "your friend")}). Thank you!"), ct);
     }
 
     private static string PackageWhat(SalesPackage p, string lang = "fa") => p.Days > 0
@@ -1352,12 +1558,15 @@ public sealed class SubscriberBot(
         _edit.Value = messageId > 0 ? new EditTarget { ChatId = fromId, MessageId = messageId } : null;
         if (parts.Length == 2 && parts[0] == "m") return await MenuTapAsync(fromId, parts[1], ct);
         if (parts.Length == 2 && parts[0] == "ai") return await AiTapAsync(fromId, parts[1], ct);
+        if (parts.Length == 3 && parts[0] == "ai" && parts[1] == "why" && long.TryParse(parts[2], out var whyId)) return AiWhy(fromId, whyId, ct);
+        if (parts.Length == 3 && parts[0] == "buy" && parts[1] == "giftmenu") { await SendGiftShopAsync(fromId, ct); return ""; }
         if (parts.Length == 3 && parts[0] == "uj" && long.TryParse(parts[2], out var journalId)) return JournalTap(fromId, journalId, parts[1] == "t", lang);
         if (parts.Length == 3 && parts[0] == "buy")
         {
             var pkg = subs.Sales.Packages.FirstOrDefault(p => p.Id == parts[2]);
             if (pkg is null) return L(lang, "این بسته دیگر نیست", "This package no longer exists");
             if (parts[1] == "stars") return await SendInvoiceAsync(fromId, pkg, lang, ct) ? "" : L(lang, "خطا، دوباره امتحان کنید", "Error, please try again");
+            if (parts[1] == "gift") return await SendInvoiceAsync(fromId, pkg, lang, ct, gift: true) ? "" : L(lang, "خطا، دوباره امتحان کنید", "Error, please try again");
             if (parts[1] == "crypto") { await StartCryptoAsync(fromId, pkg, lang, ct); return ""; }
         }
         if (parts.Length >= 2 && parts[0] == "us") return await SettingsCallbackAsync(fromId, string.Join(':', parts[1..]), ct);
@@ -1377,17 +1586,20 @@ public sealed class SubscriberBot(
         return null;
     }
 
-    private async Task<bool> SendInvoiceAsync(long chatId, SalesPackage p, string lang, CancellationToken ct)
+    private async Task<bool> SendInvoiceAsync(long chatId, SalesPackage p, string lang, CancellationToken ct, bool gift = false)
     {
-        var title = p.Title.Length > 32 ? p.Title[..32] : p.Title;
+        var title = (gift ? "🎁 " : "") + p.Title;
+        if (title.Length > 32) title = title[..32];
         var result = await tg.CallAsync("sendInvoice", new Dictionary<string, object?>
         {
             ["chat_id"] = chatId,
             ["title"] = title,
-            ["description"] = L(lang, $"سیگنال طلا XAUUSD — {PackageWhat(p, lang)}. مشورهٔ مالی نیست.", $"Gold XAUUSD signals — {PackageWhat(p, lang)}. Not financial advice."),
-            ["payload"] = $"pkg:{p.Id}",
+            ["description"] = gift
+                ? L(lang, $"هدیه: سیگنال طلا XAUUSD — {PackageWhat(p, lang)}. بعد از پرداخت یک لینک برای دوستتان می‌گیرید.", $"Gift: gold XAUUSD signals — {PackageWhat(p, lang)}. After paying you get a link for your friend.")
+                : L(lang, $"سیگنال طلا XAUUSD — {PackageWhat(p, lang)}. مشورهٔ مالی نیست.", $"Gold XAUUSD signals — {PackageWhat(p, lang)}. Not financial advice."),
+            ["payload"] = (gift ? "gift:" : "pkg:") + p.Id,
             ["currency"] = "XTR",
-            ["prices"] = new[] { new { label = title, amount = p.StarsWith(subs.Get(chatId)?.DiscountNow(DateTime.UtcNow) ?? 0) } },
+            ["prices"] = new[] { new { label = title, amount = gift ? p.Stars : p.StarsWith(subs.Get(chatId)?.DiscountNow(DateTime.UtcNow) ?? 0) } },
         }, ct);
         return result is not null;
     }
@@ -1397,11 +1609,13 @@ public sealed class SubscriberBot(
     {
         var payload = Str(q, "invoice_payload");
         var amount = q.TryGetProperty("total_amount", out var a) ? a.GetInt32() : 0;
-        var pkg = payload.StartsWith("pkg:") ? subs.Sales.Packages.FirstOrDefault(p => p.Id == payload[4..]) : null;
+        var gift = payload.StartsWith("gift:"); // Phase 73: full price, no discount
+        var pkg = payload.StartsWith("pkg:") ? subs.Sales.Packages.FirstOrDefault(p => p.Id == payload[4..])
+                : gift ? subs.Sales.Packages.FirstOrDefault(p => p.Id == payload[5..]) : null;
         var payer = q.TryGetProperty("from", out var from) && from.TryGetProperty("id", out var id) ? subs.Get(id.GetInt64()) : null;
         // The discounted price is still accepted for 1 hour after the discount ended (the invoice was sent before).
         var discounted = payer is { DiscountPct: > 0 } && payer.DiscountUntilUtc > DateTime.UtcNow.AddHours(-1) && pkg?.StarsWith(payer.DiscountPct) == amount;
-        var ok = pkg is not null && (pkg.Stars == amount || discounted) && Str(q, "currency") == "XTR";
+        var ok = pkg is not null && (pkg.Stars == amount || (!gift && discounted)) && Str(q, "currency") == "XTR";
         var lang = payer?.Lang ?? "fa";
         await tg.CallAsync("answerPreCheckoutQuery", new Dictionary<string, object?>
         {
@@ -1416,6 +1630,7 @@ public sealed class SubscriberBot(
         var payload = Str(paid, "invoice_payload");
         var stars = paid.TryGetProperty("total_amount", out var a) ? a.GetInt32() : 0;
         var charge = Str(paid, "telegram_payment_charge_id");
+        if (payload.StartsWith("gift:")) { await OnGiftPaidAsync(chatId, payload, stars, charge, ct); return; }
         var pkg = payload.StartsWith("pkg:") ? subs.Sales.Packages.FirstOrDefault(p => p.Id == payload[4..]) : null;
         // The package could in theory be deleted between paying and here: still give what was paid for, as 1 signal per 25 Stars.
         var (signalsAdd, days) = pkg is not null ? (pkg.Signals, pkg.Days) : (Math.Max(1, stars / 25), 0);
@@ -1662,7 +1877,7 @@ public sealed class SubscriberBot(
             var propNote = prop is null ? ""
                 : prop.Ok ? L(lang, $"\n🏦 پراپ ({Html(user.Prop!.Firm)}): ریسک {prop.RiskPct:0.##}٪", $"\n🏦 Prop ({Html(user.Prop!.Firm)}): risk {prop.RiskPct:0.##}%")
                 : "\n\n⛔ 🏦 <b>" + PropBot.Reason(prop.Reason, lang) + "</b>";
-            if (await tg.SendToAsync(user.ChatId, NewSignal(signal, lang, lots, risk, expires) + propNote + note, ct, MemberTools.JournalButtons(signal.Id, lang)))
+            if (await tg.SendToAsync(user.ChatId, NewSignal(signal, lang, lots, risk, expires) + propNote + note, ct, MemberTools.JournalButtons(signal.Id, lang, ai.Enabled)))
             {
                 sent.Add(user.ChatId);
                 if (!free) signal.PaidBy.Add(user.ChatId); // given back if the limit order never fills

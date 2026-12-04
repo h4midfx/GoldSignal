@@ -39,6 +39,7 @@ public sealed class BotSettings
         public Dictionary<string, double>? Strategy { get; set; }
         public string? SalesReportWeek { get; set; }
         public string? MonthlyPostMonth { get; set; }
+        public string? WeeklyOutlookDay { get; set; }
     }
 
     private readonly string _path;
@@ -56,6 +57,7 @@ public sealed class BotSettings
     private Dictionary<string, double> _strategy = [];
     private string? _salesReportWeek;
     private string? _monthlyPostMonth;
+    private string? _weeklyOutlookDay;
     private readonly SignalSettings _defaults;
     private readonly SignalSettings _signals;
 
@@ -100,6 +102,22 @@ public sealed class BotSettings
     }
 
     /// <summary>Phase 58: true once per month, from the 1st at 10:00 bot time (the monthly results picture).</summary>
+    /// <summary>Phase 68: true once each Sunday from 18:00 (bot time) — time for the AI weekly outlook.</summary>
+    public bool TryClaimWeeklyOutlook(DateTime nowUtc)
+    {
+        DateTime local;
+        lock (_lock) local = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, _tz);
+        if (local.DayOfWeek != DayOfWeek.Sunday || local.Hour < 18) return false;
+        var day = local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        lock (_lock)
+        {
+            if (_weeklyOutlookDay == day) return false;
+            _weeklyOutlookDay = day;
+            Save();
+            return true;
+        }
+    }
+
     public bool TryClaimMonthlyPost(DateTime nowUtc)
     {
         DateTime local;
@@ -138,6 +156,7 @@ public sealed class BotSettings
         _strategy = saved.Strategy ?? [];
         _salesReportWeek = saved.SalesReportWeek;
         _monthlyPostMonth = saved.MonthlyPostMonth;
+        _weeklyOutlookDay = saved.WeeklyOutlookDay;
         foreach (var (k, v) in _strategy) Apply(_signals, k, v);
         _minScore = saved.MinScore;
         _walkForwardMonth = saved.WalkForwardMonth;
@@ -439,6 +458,7 @@ public sealed class BotSettings
             Strategy = _strategy,
             SalesReportWeek = _salesReportWeek,
             MonthlyPostMonth = _monthlyPostMonth,
+            WeeklyOutlookDay = _weeklyOutlookDay,
         }, Json));
     }
 }

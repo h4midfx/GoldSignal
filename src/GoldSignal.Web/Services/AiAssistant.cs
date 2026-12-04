@@ -68,7 +68,7 @@ public sealed class AiAssistant(IOptions<AppOptions> options, MarketState market
         "take-profits: close 50% at TP1 and move the stop to entry, 30% at TP2, the rest at TP3). The bot also sends one " +
         "crypto market's signals when the admin turns it on.\n" +
         "Your users are mostly retail traders from Afghanistan and Iran. Answer in the language the user writes in: Dari " +
-        "(Afghan Persian, use Afghan words such as دالر) or English. Keep answers short and clear for a phone screen: a few " +
+        "(Afghan Persian, use Afghan words such as دالر), Pashto, or English. If the user's language setting is given, prefer it. Keep answers short and clear for a phone screen: a few " +
         "short paragraphs or bullet points, no tables, no Markdown headings. You may use <b>bold</b> (Telegram HTML); " +
         "never use other HTML tags, and never use * or # for formatting.\n" +
         "You explain trading, risk management, the market situation and the bot's signals. You do not invent signals, " +
@@ -78,7 +78,7 @@ public sealed class AiAssistant(IOptions<AppOptions> options, MarketState market
         "You are not a licensed financial advisor; say so briefly only when someone asks for personal financial advice.";
 
     /// <summary>The user's question → Claude's answer (Telegram HTML), or a short error in the user's language.</summary>
-    public async Task<string> AskAsync(long chatId, string lang, string question, CancellationToken ct)
+    public async Task<string> AskAsync(long chatId, string lang, string question, CancellationToken ct, byte[]? image = null)
     {
         List<(bool User, string Text)> past;
         lock (_lock) past = _history.TryGetValue(chatId, out var h) ? [.. h] : [];
@@ -86,7 +86,23 @@ public sealed class AiAssistant(IOptions<AppOptions> options, MarketState market
         foreach (var (user, text) in past)
             messages.Add(user ? new BetaUserMessageParam { Content = text } : new BetaAssistantMessageParam { Content = text });
         // The live market goes with the new question (not in the system prompt, so the system prompt stays cached).
-        messages.Add(new BetaUserMessageParam { Content = $"<market_now>\n{MarketContext(DateTime.UtcNow)}\n</market_now>\n\n{question}" });
+        var langName = lang switch { "en" => "English", "ps" => "Pashto", _ => "Dari" };
+        var prompt = $"<market_now>\n{MarketContext(DateTime.UtcNow)}\n</market_now>\n<user_language>{langName}</user_language>\n\n{question}";
+        if (image is null) messages.Add(new BetaUserMessageParam { Content = prompt });
+        else
+        {
+            // Phase 69: a chart screenshot. Comment on what is visible; never invent a signal from it.
+            messages.Add(new BetaUserMessageParam
+            {
+                Content = new List<BetaContentBlockParam>
+                {
+                    new BetaImageBlockParam { Source = new BetaBase64ImageSource { Data = Convert.ToBase64String(image), MediaType = "image/jpeg" } },
+                    new BetaTextBlockParam { Text = prompt + "\n\n(The user sent this chart screenshot. Describe the trend, structure, key levels and risks you can see, " +
+                        "compare with the live data if it is gold, and remind them it is an opinion, not a signal.)" },
+                },
+            });
+            question = "[chart screenshot] " + question;
+        }
         var answer = await CallAsync(ChatSystem, messages, Effort.Low, webSearch: false, ct);
         if (answer is null)
             return lang == "en" ? "❌ The AI could not answer right now. Please try again in a minute." : "❌ هوش مصنوعی الان جواب نداد. یک دقیقه بعد دوباره امتحان کنید.";
@@ -131,6 +147,81 @@ public sealed class AiAssistant(IOptions<AppOptions> options, MarketState market
         var analysis = new NewsAnalysis(e.TimeUtc, e.Title, CleanHtml(parts[0].Trim()), CleanHtml(parts.Length > 1 ? parts[1].Trim() : parts[0].Trim()), DateTime.UtcNow);
         lock (_lock) _lastAnalysis = analysis;
         return analysis;
+    }
+
+    // ---------------------------------------------------------------- Phase 67: why this signal
+
+    private readonly Dictionary<(long Id, string Lang), string> _why = [];
+
+    /// <summary>Plain-words explanation of a signal (cached per signal and language).</summary>
+    public async Task<string?> ExplainSignalAsync(Signal s, string lang, CancellationToken ct)
+    {
+        lock (_lock) if (_why.TryGetValue((s.Id, lang), out var cached)) return cached;
+        var langName = lang switch { "en" => "English", "ps" => "Pashto", _ => "Dari (Afghan Persian)" };
+        var prompt = $"<signal>\n{SignalTexts.Market(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")} {s.OrderType}, entry {s.Entry}, stop {s.StopLoss}, " +
+                     $"TP1 {s.Tp1}, TP2 {s.Tp2}, TP3 {s.Tp3}, score {s.Score}/100, reasons (codes of the SMC engine): {string.Join(", ", s.Reasons)}\n</signal>\n" +
+                     $"<market_now>\n{MarketContext(DateTime.UtcNow)}\n</market_now>\n\n" +
+                     $"Explain this signal to a beginner in {langName}: why the bot took it (what each reason means in simple words), " +
+                     "where the trade idea is wrong (the stop), how the targets are managed, and what could go against it. " +
+                     "Short: at most 8 short lines. Do not add new levels or change the signal.";
+        var text = await CallAsync(ChatSystem, [new BetaUserMessageParam { Content = prompt }], Effort.Low, webSearch: false, ct);
+        if (text is null) return null;
+        text = CleanHtml(text);
+        lock (_lock)
+        {
+            if (_why.Count > 200) _why.Clear();
+            _why[(s.Id, lang)] = text;
+        }
+        return text;
+    }
+
+    // ---------------------------------------------------------------- Phase 68: weekly outlook
+
+    public sealed record Outlook(DateTime MadeUtc, string Fa, string En);
+    private Outlook? _outlook;
+    public Outlook? LastOutlook { get { lock (_lock) return _outlook; } }
+
+    private const string OutlookSystem =
+        "You are a gold (XAUUSD) market analyst writing the weekly outlook for retail traders on Sunday evening. " +
+        "Use web search for this week's economic calendar (USD high-impact events with dates), central bank expectations, " +
+        "the dollar and yields, and important geopolitical risks. Combine with the live gold data you are given.\n" +
+        "Write for a phone screen: 1) last week in two lines; 2) the big events this week with days; 3) key gold levels " +
+        "(from the data) and the bullish / bearish scenarios; 4) one line on risk. No promises, no entry signals. " +
+        "Use <b>bold</b> for part titles only; no other HTML, no Markdown, no tables.\n" +
+        "Write it twice: first in Dari (Afghan Persian, use دالر), then a line containing only =====EN=====, then English.";
+
+    public async Task<Outlook?> WeeklyOutlookAsync(CancellationToken ct)
+    {
+        if (!Enabled) return null;
+        var text = await CallAsync(OutlookSystem, [new BetaUserMessageParam { Content = $"<market_now>\n{MarketContext(DateTime.UtcNow)}\n</market_now>" }],
+            Effort.Medium, webSearch: true, ct);
+        if (text is null) return null;
+        var parts = text.Split("=====EN=====", 2);
+        var outlook = new Outlook(DateTime.UtcNow, CleanHtml(parts[0].Trim()), CleanHtml(parts.Length > 1 ? parts[1].Trim() : parts[0].Trim()));
+        lock (_lock) _outlook = outlook;
+        return outlook;
+    }
+
+    // ---------------------------------------------------------------- Phase 75: support reply drafts
+
+    private readonly Dictionary<int, string> _drafts = [];
+
+    public string? Draft(int ticketId) { lock (_lock) return _drafts.GetValueOrDefault(ticketId); }
+
+    /// <summary>A reply draft for a support ticket, for the admin to approve. Plain text (it is HTML-encoded when sent).</summary>
+    public async Task<string?> DraftSupportAsync(SupportTicket t, string lang, string sales, CancellationToken ct)
+    {
+        var langName = lang switch { "en" => "English", "ps" => "Pashto", _ => "Dari (Afghan Persian)" };
+        var convo = string.Join("\n", t.Messages.TakeLast(10).Select(m => (m.FromAdmin ? "Admin: " : "User: ") + m.Text));
+        var prompt = $"<shop>\n{sales}\n</shop>\n<conversation>\n{convo}\n</conversation>\n\n" +
+                     $"Write the admin's next reply to the user in {langName}: friendly, short (at most 5 lines), correct about the shop " +
+                     "facts above, no promises of profit. If you cannot know the answer (for example a payment problem), say the admin will check. " +
+                     "Plain text only, no HTML or Markdown. Write only the reply.";
+        var text = await CallAsync(ChatSystem, [new BetaUserMessageParam { Content = prompt }], Effort.Low, webSearch: false, ct);
+        if (text is null) return null;
+        text = text.Replace("**", "").Trim();
+        lock (_lock) _drafts[t.Id] = text;
+        return text;
     }
 
     // ---------------------------------------------------------------- shared

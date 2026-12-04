@@ -126,6 +126,7 @@ public sealed class SupportDesk
         inline_keyboard = new[]
         {
             new[] { new { text = "↩️ جواب", callback_data = $"sp:r:{id}" }, new { text = "✅ بستن", callback_data = $"sp:c:{id}" } },
+            new[] { new { text = "🧠 پیش‌نویس AI", callback_data = $"sp:ai:{id}" } },
         },
     });
 
