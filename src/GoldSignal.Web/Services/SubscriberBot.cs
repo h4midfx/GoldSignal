@@ -74,6 +74,7 @@ public sealed class SubscriberBot(
             {
                 new[] { B("💎 خرید سیگنال", "💎 Buy signals", "buy"), B("👤 حساب من", "👤 My account", "me") },
                 new[] { B("📈 آخرین سیگنال", "📈 Last signal", "last"), B("⏰ سیگنال بعدی کی؟", "⏰ Next signal?", "next") },
+                new[] { B("📊 بازار الان", "📊 Market now", "market"), B("📅 تقویم خبر", "📅 News calendar", "calendar") },
                 new[] { B("📜 تاریخچه", "📜 History", "history"), B("📊 نتیجهٔ واقعی", "📊 Real results", "record") },
                 new[] { B("📒 معاملات من", "📒 My trades", "journal"), B("📦 حجم لات من", "📦 My lot size", "lot") },
                 new[] { B("🎁 دعوت دوستان", "🎁 Invite friends", "invite"), B("🏦 پراپ", "🏦 Prop firm", "prop") },
@@ -393,7 +394,7 @@ public sealed class SubscriberBot(
                 : new { text = L(lang, "💬 سوال بپرسید", "💬 Ask a question"), callback_data = "ai:chat" } },
             new[] { new { text = L(lang, "📰 تحلیل AI خبر مهم", "📰 AI news analysis"), callback_data = "ai:news" } },
             new[] { new { text = L(lang, "🗓 دید هفتگی AI (VIP)", "🗓 AI weekly outlook (VIP)"), callback_data = "ai:outlook" } },
-        },
+        }.Concat(MemberTools.QuickQuestions.Select((q, i) => new[] { new { text = L(lang, q.Fa, q.En), callback_data = $"ai:q:{i}" } })).ToArray(),
     }), lang);
 
     private async Task SendAiPanelAsync(Subscriber sub, CancellationToken ct)
@@ -531,6 +532,70 @@ public sealed class SubscriberBot(
         }
     }
 
+    /// <summary>Phase 92: account size and risk by buttons (typing still works).</summary>
+    private static string LotButtons(Subscriber u)
+    {
+        var lang = u.Lang;
+        string Mark(bool on) => on ? "✅ " : "";
+        string N(double v) => v.ToString("0.#", CultureInfo.InvariantCulture);
+        var rows = new List<object[]>();
+        rows.AddRange(MemberTools.AccountChoices.Chunk(3).Select(c => c.Select(a => (object)new { text = Mark(u.AccountSize == a) + "$" + a.ToString("N0", CultureInfo.InvariantCulture), callback_data = $"us:acct:{N(a)}" }).ToArray()));
+        rows.Add(MemberTools.RiskChoices.Select(r => (object)new { text = Mark(u.RiskPercent == r) + L(lang, $"ریسک {N(r)}٪", $"Risk {N(r)}%"), callback_data = $"us:risk:{N(r)}" }).ToArray());
+        if (u.AccountSize is not null) rows.Add([new { text = L(lang, "⛔ خاموش کردن لات شخصی", "⛔ Turn personal lot off"), callback_data = "us:acct:0" }]);
+        return JsonSerializer.Serialize(new { inline_keyboard = rows });
+    }
+
+    /// <summary>Phase 90: price, today's range, open sessions and the next big news.</summary>
+    private string MarketNowText(string lang)
+    {
+        var now = DateTime.UtcNow;
+        var sb = new StringBuilder(L(lang, "📊 <b>بازار طلا (XAUUSD) الان</b>\n\n", "📊 <b>Gold (XAUUSD) right now</b>\n\n"));
+        string P(double v) => v.ToString("F2", CultureInfo.InvariantCulture);
+        if (MemberTools.DayRange(market.Candles, settings.DayStartUtc(now)) is { } d)
+        {
+            var change = d.Last - d.Open;
+            var pct = d.Open > 0 ? change / d.Open * 100 : 0;
+            sb.AppendLine(L(lang, $"💰 قیمت: <b>{P(d.Last)}</b> ({(change >= 0 ? "🟢 +" : "🔴 ")}{P(change)}، {pct.ToString("+0.00;-0.00", CultureInfo.InvariantCulture)}٪ امروز)",
+                                  $"💰 Price: <b>{P(d.Last)}</b> ({(change >= 0 ? "🟢 +" : "🔴 ")}{P(change)}, {pct.ToString("+0.00;-0.00", CultureInfo.InvariantCulture)}% today)"));
+            sb.AppendLine(L(lang, $"📏 امروز: بالاترین {P(d.High)} · پایین‌ترین {P(d.Low)} · دامنه {P(d.High - d.Low)}",
+                                  $"📏 Today: high {P(d.High)} · low {P(d.Low)} · range {P(d.High - d.Low)}"));
+        }
+        else if (market.Candles.Count > 0) sb.AppendLine(L(lang, $"💰 قیمت: <b>{P(market.Candles[^1].Close)}</b>", $"💰 Price: <b>{P(market.Candles[^1].Close)}</b>"));
+        else sb.AppendLine(L(lang, "💰 قیمت هنوز آماده نیست.", "💰 No price yet."));
+        if (market.Candles.Count > 0)
+            sb.AppendLine(L(lang, $"<i>آخرین کندل: {settings.Time(market.Candles[^1].TimeUtc)}</i>", $"<i>Last candle: {settings.Time(market.Candles[^1].TimeUtc)}</i>"));
+        sb.AppendLine(L(lang, "\n🕐 <b>سشن‌های باز:</b>", "\n🕐 <b>Open sessions:</b>"));
+        foreach (var s in MemberTools.Sessions(now, lang)) sb.AppendLine(s);
+        var open = signals.GetOpen().Count(s => !s.IsDemo);
+        sb.AppendLine(L(lang, $"\n📈 سیگنال باز ربات: {open}", $"\n📈 The bot's open signals: {open}"));
+        if (news.Events.Where(e => NewsFilter.IsHighImpactUsd(e) && e.TimeUtc > now).OrderBy(e => e.TimeUtc).FirstOrDefault() is { } next)
+            sb.AppendLine(L(lang, $"📰 خبر مهم بعدی: <b>{Html(next.Title)}</b> — {settings.Date(next.TimeUtc)} {settings.Time(next.TimeUtc)}",
+                                  $"📰 Next big news: <b>{Html(next.Title)}</b> — {settings.Date(next.TimeUtc)} {settings.Time(next.TimeUtc)}"));
+        sb.Append(L(lang, $"\n<i>وقت‌ها: {settings.Label}</i>", $"\n<i>Times: {settings.Label}</i>"));
+        return sb.ToString();
+    }
+
+    /// <summary>Phase 91: the next 7 days of USD news that moves gold, in the user's own time.</summary>
+    private string CalendarText(string lang)
+    {
+        var now = DateTime.UtcNow;
+        var events = news.Events.Where(e => e.Currency == "USD" && e.Impact is "High" or "Medium" && e.TimeUtc > now.AddHours(-1) && e.TimeUtc < now.AddDays(7))
+            .OrderBy(e => e.TimeUtc).Take(25).ToList();
+        var sb = new StringBuilder(L(lang, "📅 <b>خبرهای دالر در ۷ روز آینده</b>\n🔴 خیلی مهم · 🟠 متوسط\n", "📅 <b>USD news in the next 7 days</b>\n🔴 high impact · 🟠 medium\n"));
+        if (events.Count == 0) return sb.Append(L(lang, "\nفعلاً خبری در تقویم نیست.", "\nNothing in the calendar right now.")).ToString();
+        string? lastDay = null;
+        foreach (var e in events)
+        {
+            var day = settings.Date(e.TimeUtc);
+            if (day != lastDay) { sb.AppendLine($"\n<b>{day}</b>"); lastDay = day; }
+            var extra = (e.Forecast is { Length: > 0 } f ? L(lang, $" · پیش‌بینی {Html(f)}", $" · forecast {Html(f)}") : "") +
+                        (e.Previous is { Length: > 0 } p ? L(lang, $" · قبلی {Html(p)}", $" · previous {Html(p)}") : "");
+            sb.AppendLine($"{(e.Impact == "High" ? "🔴" : "🟠")} {settings.Time(e.TimeUtc)} {Html(e.Title)}{extra}");
+        }
+        sb.Append(L(lang, $"\n<i>وقت‌ها: {settings.Label}. هنگام خبرهای 🔴 ربات سیگنال تازه نمی‌دهد.</i>", $"\n<i>Times: {settings.Label}. Around 🔴 news the bot sends no new signals.</i>"));
+        return sb.ToString();
+    }
+
     private static string FilterPanelText(Subscriber u) => L(u.Lang,
         "🎯 <b>فیلتر سیگنال</b>\n\nفقط سیگنال‌هایی را بگیرید که می‌خواهید. سیگنالی که فیلتر شود برایتان نمی‌آید و <b>از اعتبارتان هم کم نمی‌شود</b>.\n\n" +
         "💪 <b>قدرت</b>: هر سیگنال امتیاز ستاپ دارد (حداقل ۷۰)؛ با ۸۰ یا ۸۵ فقط ستاپ‌های قوی‌تر می‌آیند، ولی کمتر.\n" +
@@ -554,6 +619,25 @@ public sealed class SubscriberBot(
             MemberTools.MaxChoices.Select(mx => (object)new { text = Mark(u.MaxPerDay == mx) + (mx == 0 ? "🔢 ∞" : $"🔢 {mx}"), callback_data = $"us:f:max:{mx}" }).ToArray(),
         };
         return JsonSerializer.Serialize(new { inline_keyboard = rows });
+    }
+
+    /// <summary>Phase 93: members, money and support for the admin's daily report.</summary>
+    public string AdminDigest(DateTime nowUtc, (int Calls, long TokensIn, long TokensOut) aiUsage)
+    {
+        var since = nowUtc.AddDays(-1);
+        var users = subs.All().Where(u => u.ChatId != AdminId).ToList();
+        var paid = subs.Payments().Where(p => p.Status == "paid" && p.CreatedUtc >= since).ToList();
+        var sb = new StringBuilder("\n\n👥 <b>اعضا و فروش (۲۴ ساعت)</b>\n");
+        sb.AppendLine($"کاربر جدید: {users.Count(u => u.JoinedUtc >= since)} · فعال: {users.Count(u => u.LastSeenUtc >= since)} · VIP: {users.Count(u => u.IsVip(nowUtc))}");
+        sb.AppendLine($"فروش: {paid.Count} پرداخت — ⭐ {paid.Sum(p => p.Stars)} + {paid.Sum(p => p.Usd).ToString("0.##", CultureInfo.InvariantCulture)}$" +
+                      (paid.Any(p => p.PackageId.StartsWith("gift:")) ? $" (هدیه: {paid.Count(p => p.PackageId.StartsWith("gift:"))})" : ""));
+        var pending = subs.Payments().Count(p => p.Status == "pending");
+        var tickets = support.OpenTickets().Count;
+        if (pending > 0 || tickets > 0) sb.AppendLine($"⚠️ منتظر شما: {pending} پرداخت کریپتو · {tickets} پیام پشتیبانی");
+        if (ai.Enabled) sb.AppendLine($"🧠 AI امروز: {aiUsage.Calls} درخواست، {(aiUsage.TokensIn + aiUsage.TokensOut).ToString("N0", CultureInfo.InvariantCulture)} توکن");
+        var (up, down) = MemberTools.Ratings(signals.GetRecent(50), since);
+        if (up + down > 0) sb.AppendLine($"👍 {up} · 👎 {down} (نظر اعضا دربارهٔ سیگنال‌ها)");
+        return sb.ToString().TrimEnd();
     }
 
     /// <summary>Phase 77: is this user in their quiet hours right now (their own time zone)?</summary>
@@ -664,7 +748,7 @@ public sealed class SubscriberBot(
             case "lot":
                 var lotText = LotCommand(chatId, "/lot", sub);
                 if (lotText.Contains("5000 1")) lock (_lock) _awaitingLot.Add(chatId);
-                await ShowAsync(chatId, lotText, HomeButton(lang), ct);
+                await ShowAsync(chatId, lotText, WithBack(LotButtons(sub), lang), ct);
                 return "";
             case "lang":
                 sub = subs.Change(chatId, s => s.Lang = s.Lang == "en" ? "fa" : "en") ?? sub;
@@ -682,6 +766,8 @@ public sealed class SubscriberBot(
             "history" => History(lang),
             "record" => Score(lang),
             "journal" => MemberTools.JournalText(sub, signals.GetAll(), lang),
+            "market" => MarketNowText(lang),
+            "calendar" => CalendarText(lang),
             "leaders" => MemberTools.LeaderboardText(subs.All().Where(u => u.ChatId != AdminId), signals.GetAll(), DateTime.UtcNow.AddDays(-7), chatId, lang),
             "invite" => await InviteAsync(sub, ct),
             "help" => Help(lang),
@@ -691,6 +777,12 @@ public sealed class SubscriberBot(
         if (item == "home") markup = MainMenu(lang, ai.Enabled);
         else if (item == "journal") markup = WithBack(LeadersButton(lang, ai.Enabled), lang);
         else if (item == "leaders") markup = WithBack(null, lang, "m:journal");
+        else if (item is "market" or "calendar")
+            markup = WithBack(JsonSerializer.Serialize(new
+            {
+                inline_keyboard = new[] { new[] { new { text = L(lang, "🔄 تازه کردن", "🔄 Refresh"), callback_data = "m:" + item } } }
+                    .Concat(ai.Enabled ? [new[] { new { text = L(lang, "🧠 تحلیل AI خبر مهم", "🧠 AI news analysis"), callback_data = "ai:news" } }] : []).ToArray(),
+            }), lang);
         else if (item == "me" && myPage.LinkFor(chatId) is { } meLink && meLink.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             markup = WithBack(JsonSerializer.Serialize(new
             {
@@ -817,6 +909,17 @@ public sealed class SubscriberBot(
         {
             await ShowAsync(chatId, MemberTools.JournalText(before, signals.GetAll(), before.Lang), WithBack(LeadersButton(before.Lang, ai.Enabled), before.Lang, "us:open"), ct);
             return "";
+        }
+        if ((what.StartsWith("acct:") || what.StartsWith("risk:")) && double.TryParse(what[5..], NumberStyles.Float, CultureInfo.InvariantCulture, out var lotValue))
+        {
+            Subscriber? lotUser = null;
+            if (what.StartsWith("acct:") && lotValue == 0) lotUser = subs.Change(chatId, s => s.AccountSize = null);
+            else if (what.StartsWith("acct:") && MemberTools.AccountChoices.Contains(lotValue)) lotUser = subs.Change(chatId, s => s.AccountSize = lotValue);
+            else if (what.StartsWith("risk:") && MemberTools.RiskChoices.Contains(lotValue)) lotUser = subs.Change(chatId, s => s.RiskPercent = lotValue);
+            lotUser ??= before;
+            await ShowAsync(chatId, LotLine(lotUser) + L(lotUser.Lang, "\n\nبا دکمه‌ها انتخاب کنید (یا عدد بفرستید، مثلاً <code>2500 1</code>).", "\n\nPick with the buttons (or send numbers, e.g. <code>2500 1</code>)."),
+                WithBack(LotButtons(lotUser), lotUser.Lang), ct);
+            return L(lotUser.Lang, "ذخیره شد", "Saved");
         }
         if (what == "filter" || what.StartsWith("f:"))
         {
@@ -1692,6 +1795,21 @@ public sealed class SubscriberBot(
             rated.Ratings[fromId] = parts[1] == "u";
             signals.Update(rated);
             return parts[1] == "u" ? L(lang, "👍 ممنون از نظرتان!", "👍 Thanks for your vote!") : L(lang, "👎 ممنون؛ نظر شما به مدیر می‌رسد.", "👎 Thanks; your vote reaches the admin.");
+        }
+        if (parts.Length == 3 && parts[0] == "ai" && parts[1] == "q" && int.TryParse(parts[2], out var qi) && qi >= 0 && qi < MemberTools.QuickQuestions.Length
+            && subs.Get(fromId) is { } asker)
+        {
+            if (!ai.Enabled) return L(lang, "AI خاموش است", "The AI is off");
+            if (ai.Left(fromId, AiLimit(asker)) <= 0) return L(lang, "سوال‌های امروز تمام شد (VIP بیشتر دارد)", "No questions left today (VIP gets more)");
+            _edit.Value = null;
+            var question = L(lang, MemberTools.QuickQuestions[qi].Fa, MemberTools.QuickQuestions[qi].En);
+            await tg.SendToAsync(fromId, "❓ " + Html(question), ct);
+            _ = Task.Run(async () =>
+            {
+                try { await AiAnswerAsync(asker, question, ct); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "AI quick question failed"); }
+            }, ct);
+            return L(lang, "🧠 در حال فکر…", "🧠 Thinking…");
         }
         if (parts.Length == 3 && parts[0] == "ai" && parts[1] == "why" && long.TryParse(parts[2], out var whyId)) return AiWhy(fromId, whyId, ct);
         if (parts.Length == 3 && parts[0] == "buy" && parts[1] == "giftmenu") { await SendGiftShopAsync(fromId, ct); return ""; }

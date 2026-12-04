@@ -81,6 +81,46 @@ public static class MemberTools
         return sb.ToString();
     }
 
+    // ---------------------------------------------------------------- Phase 90: market now
+
+    /// <summary>Which big trading sessions are open (UTC hours; gold trades Sunday 22:00 to Friday 21:00 UTC).</summary>
+    public static IReadOnlyList<string> Sessions(DateTime nowUtc, string lang)
+    {
+        var h = nowUtc.Hour;
+        var closed = nowUtc.DayOfWeek == DayOfWeek.Saturday || (nowUtc.DayOfWeek == DayOfWeek.Friday && h >= 21) || (nowUtc.DayOfWeek == DayOfWeek.Sunday && h < 22);
+        if (closed) return [L(lang, "⛔ بازار بسته است (آخر هفته)", "⛔ Market closed (weekend)")];
+        var list = new List<string>();
+        if (h >= 22 || h < 7) list.Add(L(lang, "🌏 آسیا (سیدنی/توکیو)", "🌏 Asia (Sydney/Tokyo)"));
+        if (h >= 7 && h < 16) list.Add(L(lang, "🇬🇧 لندن", "🇬🇧 London"));
+        if (h >= 12 && h < 21) list.Add(L(lang, "🇺🇸 نیویورک", "🇺🇸 New York"));
+        if (h >= 12 && h < 16) list.Add(L(lang, "🔥 هم‌پوشانی لندن و نیویورک: پرتحرک‌ترین وقت", "🔥 London–New York overlap: the busiest time"));
+        if (list.Count == 0) list.Add(L(lang, "😴 بین سشن‌ها (کم‌تحرک)", "😴 Between sessions (quiet)"));
+        return list;
+    }
+
+    /// <summary>The day's open, high, low and last price from the candles since <paramref name="dayStartUtc"/>.</summary>
+    public static (double Open, double High, double Low, double Last)? DayRange(IReadOnlyList<Candle> candles, DateTime dayStartUtc)
+    {
+        var today = candles.Where(c => c.TimeUtc >= dayStartUtc).ToList();
+        if (today.Count == 0) return null;
+        return (today[0].Open, today.Max(c => c.High), today.Min(c => c.Low), today[^1].Close);
+    }
+
+    // ---------------------------------------------------------------- Phase 94: AI quick questions
+
+    public static readonly (string Fa, string En)[] QuickQuestions =
+    [
+        ("📈 امروز طلا چطور است؟", "📈 How is gold doing today?"),
+        ("🧭 SMC چیست؟ ساده بگو", "🧭 What is SMC, in simple words?"),
+        ("🛡 ریسک هر معامله چقدر باشد؟", "🛡 How much should I risk per trade?"),
+        ("📰 خبرهای این هفته چه اثری دارند؟", "📰 How could this week's news move gold?"),
+    ];
+
+    // ---------------------------------------------------------------- Phase 92: lot size by buttons
+
+    public static readonly double[] AccountChoices = [100, 500, 1000, 5000, 10000, 50000];
+    public static readonly double[] RiskChoices = [0.5, 1, 2];
+
     // ---------------------------------------------------------------- Phase 80: copy button
 
     /// <summary>The signal's numbers in one line, for pasting into MT5 or a notes app.</summary>

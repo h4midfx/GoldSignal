@@ -177,7 +177,7 @@ public sealed class SignalWorker(
 
             if (botSettings.TryClaimDailyReport(now))
             {
-                await telegram.SendTextAsync(reports.DailyReport(now), ct);
+                await telegram.SendTextAsync(reports.DailyReport(now) + subscribers.AdminDigest(now, ai.UsageToday()), ct);
                 if (botSettings.ToLocal(now).DayOfWeek == DayOfWeek.Friday) await SendWeeklyReportAsync(now, ct, markets);
             }
             _sentToday.RemoveWhere(k => !k.StartsWith(day));

@@ -315,3 +315,11 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **87** 📒 My trades → «🧠 AI review of my trades»: coach-style tips from the user's own journal (counts as one AI question).
 - **88** `AiDailyCap` (default 400) in appsettings: the whole bot stops asking the AI after that many requests a day, to protect the Anthropic bill.
 - **89** A signal that closed in profit gets «📤 Share your win with friends»: a Telegram share message with the user's own invite link.
+
+## Step 90–94 features (market panel, news calendar, lot buttons, admin digest, AI quick questions)
+
+- **90** Main menu → «📊 Market now»: price and today's change, high/low/range, open sessions (Asia, London, New York, overlap), open signals, next big news.
+- **91** Main menu → «📅 News calendar»: USD news for the next 7 days in the user's own time, with forecast and previous.
+- **92** «📦 My lot size» now has buttons for the account size ($100–$50,000) and the risk (0.5/1/2%); typing still works.
+- **93** The admin's daily report also has new users, active users, VIP, sales, gifts, pending crypto, open support, AI use and 👍/👎.
+- **94** The 🧠 AI panel has one-tap questions (gold today, what is SMC, risk per trade, this week's news).
