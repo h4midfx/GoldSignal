@@ -308,3 +308,10 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **81** When a signal closes, members who took it can tap 👍 / 👎; the dashboard shows the 30-day result.
 - **82** Dashboard card: AI requests and tokens today.
 - **83** Sunday from 19:00 (user's time): «📅 Your week» with the user's own marked trades, result and place on the leaderboard (switch in ⚙️).
+
+## Step 84–89 features (personal signal filters, AI review, share a win)
+
+- **84–86** ⚙️ → «🎯 Signal filter»: only strong signals (score ≥80 / ≥85), no new signals in the hour around big USD news, and a daily maximum (1/2/3). Filtered signals are not sent and cost nothing.
+- **87** 📒 My trades → «🧠 AI review of my trades»: coach-style tips from the user's own journal (counts as one AI question).
+- **88** `AiDailyCap` (default 400) in appsettings: the whole bot stops asking the AI after that many requests a day, to protect the Anthropic bill.
+- **89** A signal that closed in profit gets «📤 Share your win with friends»: a Telegram share message with the user's own invite link.

@@ -211,6 +211,12 @@ public sealed class Subscriber
     /// <summary>Phase 83: no Sunday "your week" report; the last week it was sent for.</summary>
     public bool WeeklyOff { get; set; }
     public string? LastWeeklyFor { get; set; }
+    /// <summary>Phase 84: only signals with at least this score (0 = all).</summary>
+    public int MinScore { get; set; }
+    /// <summary>Phase 85: no new signals in the hour before and after big USD news.</summary>
+    public bool NewsSkip { get; set; }
+    /// <summary>Phase 86: at most this many new signals a day (0 = no limit).</summary>
+    public int MaxPerDay { get; set; }
 
     public bool IsVip(DateTime nowUtc) => Unlimited || VipUntilUtc > nowUtc;
     /// <summary>The discount in percent that applies right now (0 = none).</summary>

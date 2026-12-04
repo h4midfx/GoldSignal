@@ -340,6 +340,7 @@ public sealed class SubscriberBot(
         sb.AppendLine(L(lang, $"🎁 پیشنهادها و تخفیف‌ها: {On(!u.PromosOff)}", $"🎁 Offers and discounts: {On(!u.PromosOff)}"));
         sb.AppendLine(L(lang, $"🛑 توقف بعد از ۲ باخت در روز: {On(!u.LossStopOff)}", $"🛑 Stop after 2 losses a day: {On(!u.LossStopOff)}"));
         if (aiOn) sb.AppendLine(L(lang, $"🧠 خبر تحلیل AI قبل از خبرهای مهم: {On(!u.AiNewsOff)}", $"🧠 AI pre-news analysis note: {On(!u.AiNewsOff)}"));
+        sb.AppendLine(L(lang, $"🎯 فیلتر سیگنال: {MemberTools.FilterSummary(u, lang)}", $"🎯 Signal filter: {MemberTools.FilterSummary(u, lang)}"));
         sb.AppendLine(L(lang, $"🌙 ساعت آرام (بی‌صدا): {MemberTools.QuietName(u.QuietFrom, u.QuietTo, lang)}", $"🌙 Quiet hours (no sound): {MemberTools.QuietName(u.QuietFrom, u.QuietTo, lang)}"));
         sb.AppendLine(L(lang, $"⏳ یادآوری نزدیک TP: {On(!u.ProgressOff)}", $"⏳ Close-to-TP reminders: {On(!u.ProgressOff)}"));
         sb.AppendLine(L(lang, $"🖼 عکس چارت با سیگنال: {On(!u.PhotoOff)}", $"🖼 Chart picture with signals: {On(!u.PhotoOff)}"));
@@ -364,6 +365,7 @@ public sealed class SubscriberBot(
         if (aiOn) row2.Add(new { text = (u.AiNewsOff ? "✅ " : "⛔ ") + L(lang, "تحلیل AI خبر", "AI news note"), callback_data = "us:ainews" });
         if (lessonsLeft) row2.Add(new { text = (u.LessonsOff ? "✅ " : "⛔ ") + L(lang, "درس‌ها", "Lessons"), callback_data = "us:lessons" });
         rows.Add([.. row2]);
+        rows.Add([new { text = L(lang, "🎯 فیلتر سیگنال", "🎯 Signal filter"), callback_data = "us:filter" }]);
         rows.Add([new { text = L(lang, $"🌙 ساعت آرام: {MemberTools.QuietName(u.QuietFrom, u.QuietTo, lang)}", $"🌙 Quiet hours: {MemberTools.QuietName(u.QuietFrom, u.QuietTo, lang)}"), callback_data = "us:quiet" }]);
         rows.Add(
         [
@@ -439,6 +441,26 @@ public sealed class SubscriberBot(
                 else text = L(lang, "📰 فعلاً خبر مهم دالر در تقویم نیست.", "📰 No big USD news in the calendar right now.");
                 await ShowAsync(chatId, text, WithBack(null, lang, "m:ai"), ct);
                 return "";
+            case "review":
+                if (ai.Left(chatId, AiLimit(sub)) <= 0) return L(lang, "سوال‌های امروز تمام شد (VIP بیشتر دارد)", "No questions left today (VIP gets more)");
+                var journal = System.Text.RegularExpressions.Regex.Replace(MemberTools.JournalText(sub, signals.GetAll(), "en"), "<[^>]+>", "");
+                if (!sub.Journal.ContainsValue(true))
+                    return L(lang, "اول زیر چند سیگنال «✅ گرفتم» را بزنید", "First tap «✅ I took it» under a few signals");
+                _edit.Value = null;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await tg.CallAsync("sendChatAction", new { chat_id = chatId, action = "typing" }, ct);
+                        var answer = await ai.AskAsync(chatId, lang,
+                            "Here is my own trade journal from this bot (only trades I marked as taken):\n" + journal +
+                            "\nReview it like a trading coach: 3 to 5 short, practical points about my results, discipline and risk " +
+                            "(for example skipping signals, risk per trade, losing streaks). Be honest and kind. Do not predict prices.", ct);
+                        await tg.SendToAsync(chatId, L(lang, "🧠 <b>نظر AI دربارهٔ معاملات شما</b>\n\n", "🧠 <b>AI review of your trades</b>\n\n") + answer, ct, WithBack(null, lang, "m:journal"));
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "AI trade review failed"); }
+                }, ct);
+                return L(lang, "🧠 در حال بررسی…", "🧠 Reviewing…");
             case "outlook":
                 if (!sub.IsVip(DateTime.UtcNow) && chatId != AdminId)
                 {
@@ -507,6 +529,31 @@ public sealed class SubscriberBot(
                 + L(u.Lang, "\n\n<i>تحلیل است، نه سیگنال.</i>", "\n\n<i>Analysis, not a signal.</i>"), ct, HomeButton(u.Lang), silent: true);
             await Task.Delay(50, ct);
         }
+    }
+
+    private static string FilterPanelText(Subscriber u) => L(u.Lang,
+        "🎯 <b>فیلتر سیگنال</b>\n\nفقط سیگنال‌هایی را بگیرید که می‌خواهید. سیگنالی که فیلتر شود برایتان نمی‌آید و <b>از اعتبارتان هم کم نمی‌شود</b>.\n\n" +
+        "💪 <b>قدرت</b>: هر سیگنال امتیاز ستاپ دارد (حداقل ۷۰)؛ با ۸۰ یا ۸۵ فقط ستاپ‌های قوی‌تر می‌آیند، ولی کمتر.\n" +
+        "📰 <b>وقت خبر</b>: یک ساعت قبل و بعد از خبر مهم دالر سیگنال جدید نمی‌آید.\n" +
+        "🔢 <b>حداکثر روزانه</b>: بیشتر از این تعداد سیگنال در روز نمی‌گیرید.\n\n" +
+        $"حالا: <b>{MemberTools.FilterSummary(u, "fa")}</b>",
+        "🎯 <b>Signal filter</b>\n\nGet only the signals you want. A filtered signal is not sent to you and <b>nothing is taken from your balance</b>.\n\n" +
+        "💪 <b>Strength</b>: every signal has a setup score (at least 70); with 80 or 85 only stronger setups come, but fewer.\n" +
+        "📰 <b>News time</b>: no new signals in the hour before and after big USD news.\n" +
+        "🔢 <b>Daily maximum</b>: you get no more than this many signals a day.\n\n" +
+        $"Now: <b>{MemberTools.FilterSummary(u, "en")}</b>");
+
+    private static string FilterButtons(Subscriber u)
+    {
+        var lang = u.Lang;
+        string Mark(bool on) => on ? "✅ " : "";
+        var rows = new List<object[]>
+        {
+            MemberTools.ScoreChoices.Select(sc => (object)new { text = Mark(u.MinScore == sc) + (sc == 0 ? L(lang, "💪 همه", "💪 All") : $"💪 ≥{sc}"), callback_data = $"us:f:score:{sc}" }).ToArray(),
+            new object[] { new { text = (u.NewsSkip ? "✅ " : "⛔ ") + L(lang, "📰 بدون سیگنال وقت خبر", "📰 No signals at news time"), callback_data = "us:f:news" } },
+            MemberTools.MaxChoices.Select(mx => (object)new { text = Mark(u.MaxPerDay == mx) + (mx == 0 ? "🔢 ∞" : $"🔢 {mx}"), callback_data = $"us:f:max:{mx}" }).ToArray(),
+        };
+        return JsonSerializer.Serialize(new { inline_keyboard = rows });
     }
 
     /// <summary>Phase 77: is this user in their quiet hours right now (their own time zone)?</summary>
@@ -642,7 +689,7 @@ public sealed class SubscriberBot(
         };
         if (text is null) return "";
         if (item == "home") markup = MainMenu(lang, ai.Enabled);
-        else if (item == "journal") markup = WithBack(LeadersButton(lang), lang);
+        else if (item == "journal") markup = WithBack(LeadersButton(lang, ai.Enabled), lang);
         else if (item == "leaders") markup = WithBack(null, lang, "m:journal");
         else if (item == "me" && myPage.LinkFor(chatId) is { } meLink && meLink.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
             markup = WithBack(JsonSerializer.Serialize(new
@@ -653,9 +700,10 @@ public sealed class SubscriberBot(
         return "";
     }
 
-    private static string LeadersButton(string lang) => JsonSerializer.Serialize(new
+    private static string LeadersButton(string lang, bool ai = false) => JsonSerializer.Serialize(new
     {
-        inline_keyboard = new[] { new[] { new { text = L(lang, "🏆 جدول هفته", "🏆 Weekly leaderboard"), callback_data = "m:leaders" } } },
+        inline_keyboard = new[] { new[] { new { text = L(lang, "🏆 جدول هفته", "🏆 Weekly leaderboard"), callback_data = "m:leaders" } } }
+            .Concat(ai ? [new[] { new { text = L(lang, "🧠 نظر AI دربارهٔ معاملات من", "🧠 AI review of my trades"), callback_data = "ai:review" } }] : []).ToArray(),
     });
 
     /// <summary>Phase 54: «✅ I took it» / «❌ Skipped» under a signal; tapping again changes the answer.</summary>
@@ -767,8 +815,21 @@ public sealed class SubscriberBot(
         }
         if (what == "journal")
         {
-            await ShowAsync(chatId, MemberTools.JournalText(before, signals.GetAll(), before.Lang), WithBack(LeadersButton(before.Lang), before.Lang, "us:open"), ct);
+            await ShowAsync(chatId, MemberTools.JournalText(before, signals.GetAll(), before.Lang), WithBack(LeadersButton(before.Lang, ai.Enabled), before.Lang, "us:open"), ct);
             return "";
+        }
+        if (what == "filter" || what.StartsWith("f:"))
+        {
+            var f = what.Split(':');
+            var filtered = f switch
+            {
+                [_, "score", var v] when int.TryParse(v, out var sc) && MemberTools.ScoreChoices.Contains(sc) => subs.Change(chatId, s => s.MinScore = sc),
+                [_, "max", var v] when int.TryParse(v, out var mx) && MemberTools.MaxChoices.Contains(mx) => subs.Change(chatId, s => s.MaxPerDay = mx),
+                [_, "news"] => subs.Change(chatId, s => s.NewsSkip = !s.NewsSkip),
+                _ => before,
+            } ?? before;
+            await ShowAsync(chatId, FilterPanelText(filtered), WithBack(FilterButtons(filtered), filtered.Lang, "us:open"), ct);
+            return what == "filter" ? "" : L(filtered.Lang, "ذخیره شد", "Saved");
         }
         if (what == "quiet")
         {
@@ -1917,6 +1978,8 @@ public sealed class SubscriberBot(
                 }
                 continue;
             }
+            // Phases 84–86: the user's own filters (strength, news time, daily maximum). Nothing is taken from the balance.
+            if (MemberTools.FilteredOut(user, signal, all, news.Events, now, settings.DayStartUtc(now)) is not null) continue;
             var free = !sales.Enabled || user.IsVip(now);
             if (!free && user.Credits <= 0)
             {
@@ -1981,6 +2044,7 @@ public sealed class SubscriberBot(
             log.LogInformation("Signal #{Id} never filled: {Count} paid signals given back", signal.Id, refunded.Count);
         }
         List<Signal>? others = null;
+        var botName = signal.Status == SignalStatus.Closed && signal.ResultR > 0.5 ? await BotUsernameAsync(ct) : null;
         foreach (var chatId in signal.SentTo.Distinct())
         {
             var lang = Lang(chatId);
@@ -2015,8 +2079,9 @@ public sealed class SubscriberBot(
                           $"\n\n🎁 This signal never opened, so <b>1 signal was given back</b> to you (you now have {subs.Get(chatId)?.Credits}).")
                 : "";
             // Phase 81: when the signal closed, members who took it can rate it.
+            var share = signal.ResultR > 0.5 && botName is not null ? MemberTools.ShareUrl(signal, InviteLink(botName, chatId), lang) : null; // Phase 89
             var rate = signal.Status == SignalStatus.Closed && oldStatus != SignalStatus.Closed && signal.ResultR is not null
-                       && subs.Get(chatId) is { } rater && !MemberTools.Skipped(rater, signal.Id) ? MemberTools.RateButtons(signal.Id, lang) : null;
+                       && subs.Get(chatId) is { } rater && !MemberTools.Skipped(rater, signal.Id) ? MemberTools.RateButtons(signal.Id, lang, share) : null;
             await tg.SendToAsync(chatId, Update(signal, text, lang) + extra + note, ct, rate);
             await Task.Delay(50, ct);
         }

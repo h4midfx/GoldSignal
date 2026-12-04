@@ -105,21 +105,52 @@ public static class MemberTools
     public static string QuietName(int? from, int? to, string lang) =>
         from is { } f && to is { } t ? $"{f:00}:00–{t:00}:00" : L(lang, "خاموش", "off");
 
+    // ---------------------------------------------------------------- Phases 84–86: personal signal filters
+
+    public static readonly int[] ScoreChoices = [0, 80, 85];
+    public static readonly int[] MaxChoices = [0, 1, 2, 3];
+
+    /// <summary>Why the user's own filters hold this signal back ("score", "news", "max"), or null when it goes out.</summary>
+    public static string? FilteredOut(Subscriber u, Signal signal, IEnumerable<Signal> all, IEnumerable<NewsEvent> events, DateTime nowUtc, DateTime dayStartUtc)
+    {
+        if (u.MinScore > 0 && signal.Score < u.MinScore) return "score";
+        if (u.NewsSkip && events.Any(e => NewsFilter.IsHighImpactUsd(e) && Math.Abs((e.TimeUtc - nowUtc).TotalMinutes) <= 60)) return "news";
+        if (u.MaxPerDay > 0 && all.Count(s => !s.IsDemo && s.Id != signal.Id && s.SentTo.Contains(u.ChatId) && s.CreatedUtc >= dayStartUtc) >= u.MaxPerDay) return "max";
+        return null;
+    }
+
+    public static string FilterSummary(Subscriber u, string lang) =>
+        (u.MinScore > 0 ? L(lang, $"امتیاز ≥{u.MinScore}", $"score ≥{u.MinScore}") : L(lang, "همهٔ سیگنال‌ها", "all signals")) +
+        (u.NewsSkip ? L(lang, "، بدون وقت خبر", ", not at news time") : "") +
+        (u.MaxPerDay > 0 ? L(lang, $"، حداکثر {u.MaxPerDay} در روز", $", max {u.MaxPerDay} a day") : "");
+
+    // ---------------------------------------------------------------- Phase 89: share a win
+
+    /// <summary>A Telegram share link: the user's result + their own invite link (so friends who join count for them).</summary>
+    public static string ShareUrl(Signal s, string inviteLink, string lang)
+    {
+        var r = (s.ResultR ?? 0).ToString("+0.#;-0.#;0", CultureInfo.InvariantCulture);
+        var text = L(lang, $"🟡 با سیگنال {Market(s)} #{s.Id} نتیجهٔ {r}R گرفتم. تو هم امتحان کن:", $"🟡 I made {r}R on the {Market(s)} signal #{s.Id}. Try it too:");
+        return $"https://t.me/share/url?url={Uri.EscapeDataString(inviteLink)}&text={Uri.EscapeDataString(text)}";
+    }
+
     // ---------------------------------------------------------------- Phase 81: rate a signal
 
     public static bool Skipped(Subscriber u, long signalId) => u.Journal.TryGetValue(signalId, out var took) && !took;
 
-    public static string RateButtons(long signalId, string lang) => System.Text.Json.JsonSerializer.Serialize(new
+    public static string RateButtons(long signalId, string lang, string? shareUrl = null)
     {
-        inline_keyboard = new[]
+        var rows = new List<object[]>
         {
-            new[]
+            new object[]
             {
                 new { text = L(lang, "👍 سیگنال خوبی بود", "👍 Good signal"), callback_data = $"rt:u:{signalId}" },
                 new { text = L(lang, "👎 خوب نبود", "👎 Not good"), callback_data = $"rt:d:{signalId}" },
             },
-        },
-    });
+        };
+        if (shareUrl is not null) rows.Add([new { text = L(lang, "📤 نتیجه را با دوستان شریک کنید", "📤 Share your win with friends"), url = shareUrl }]);
+        return System.Text.Json.JsonSerializer.Serialize(new { inline_keyboard = rows });
+    }
 
     /// <summary>👍 and 👎 of signals that closed since <paramref name="fromUtc"/>.</summary>
     public static (int Up, int Down) Ratings(IEnumerable<Signal> all, DateTime fromUtc)

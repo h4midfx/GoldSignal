@@ -229,6 +229,11 @@ public sealed class AiAssistant(IOptions<AppOptions> options, MarketState market
     private async Task<string?> CallAsync(string system, List<BetaMessageParam> messages, Effort effort, bool webSearch, CancellationToken ct)
     {
         if (!Enabled) return null;
+        if (options.Value.AiDailyCap > 0 && UsageToday().Calls >= options.Value.AiDailyCap)
+        {
+            log.LogWarning("AI daily cap of {Cap} requests reached; no more AI answers until midnight UTC", options.Value.AiDailyCap);
+            return null;
+        }
         try
         {
             var p = new MessageCreateParams
