@@ -73,7 +73,7 @@ public sealed class UptimeService(SignalStore store, BotSettings settings, IOpti
     /// (metaapi-token.txt) and appsettings.Local.json never go into a backup that may be sent to Telegram.
     /// </summary>
     public static readonly string[] BackupFiles =
-        ["bot-settings.json", "subscribers.json", "autotrade.json", "shadow-markets.json", "shadow-london.json"];
+        ["bot-settings.json", "subscribers.json", "autotrade.json", "shadow-markets.json", "shadow-london.json", "support.json", "backup-price-offset.txt"];
 
     /// <summary>Once a day: copies the database and settings to data/backups/yyyy-MM-dd and removes old copies.
     /// Returns the new folder, or null when today's backup already exists or failed.</summary>

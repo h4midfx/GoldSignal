@@ -33,6 +33,7 @@ public sealed class SignalWorker(
     MarketShadowService marketShadow,
     AutoTrader autoTrader,
     WalkForwardService walkForward,
+    IServiceProvider services,
     IOptions<AppOptions> options,
     ILogger<SignalWorker> log) : BackgroundService
 {
@@ -73,7 +74,9 @@ public sealed class SignalWorker(
             }
             await subscribers.SendRemindersAsync(now, ct);
             var events = await news.GetEventsAsync(ct);
-            var candles = await provider.GetM15Async(1500, ct);
+            IReadOnlyList<Candle> candles;
+            try { candles = await provider.GetM15Async(1500, ct); }
+            finally { await SendPriceNoticesAsync(ct); }
             await CheckHealthAsync(now, IsStale(candles, now) ? "STALE" : null, ct);
             shadow.Record(candles); // the shadow strategy is only recorded, never sent
             var blackout = NewsFilter.ActiveBlackout(events, now, settings.NewsBlackoutBeforeMinutes, settings.NewsBlackoutAfterMinutes);
@@ -198,6 +201,13 @@ public sealed class SignalWorker(
         signal.Symbol = symbol;
         if (!symbol.Equals(MainSymbol, StringComparison.OrdinalIgnoreCase))
             signal.SetupKey = symbol + ":" + signal.SetupKey; // gold keys stay as they were
+        if (botSettings.BlockedGroups is { Count: > 0 } blockedGroups && WeakSetups.IsBlocked(signal, blockedGroups))
+        {
+            // Phase 39: the admin blocked this session / weekday after the weak-setup check.
+            if (_sentToday.Add(day + ":weak:" + signal.SetupKey))
+                await telegram.SendTextAsync($"🧹 ستاپ {SignalTexts.Market(signal)} پیدا شد ولی فرستاده نشد: گروه بسته‌شده ({string.Join("، ", WeakSetups.Keys(signal).Where(blockedGroups.Contains).Select(WeakSetups.Label))}). باز کردن: 📊 → «🧹 ستاپ‌های ضعیف».", ct);
+            return;
+        }
         if (!risk.CanTrade)
         {
             // Setup found but the prop rules say stop: tell the trader once a day.
@@ -235,6 +245,13 @@ public sealed class SignalWorker(
     {
         try { await work(); }
         catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Auto trade step failed"); }
+    }
+
+    /// <summary>Phase 36: tells the admin when prices switch to the backup source and back.</summary>
+    private async Task SendPriceNoticesAsync(CancellationToken ct)
+    {
+        if (services.GetService<FallbackCandleProvider>() is not { } fallback) return;
+        foreach (var notice in fallback.TakeNotices()) await telegram.SendTextAsync(notice, ct);
     }
 
     /// <summary>Weekly text report plus the live equity picture, to your own chat only.</summary>

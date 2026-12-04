@@ -26,6 +26,7 @@ public sealed class SubscriberBot(
     MyPage myPage,
     AutoTradeStore autoAccounts,
     TronVerifier tron,
+    SupportDesk support,
     IOptions<AppOptions> options,
     ILogger<SubscriberBot> log)
 {
@@ -52,7 +53,7 @@ public sealed class SubscriberBot(
                 new[] { new { text = BtnInvite[i] }, new { text = BtnRecord[i] } },
                 new[] { new { text = BtnLot[i] }, new { text = PropBot.Button[i] } },
                 new[] { new { text = AutoTradeBot.Button[i] }, new { text = BtnLang[i] } },
-                new[] { new { text = BtnHelp[i] } },
+                new[] { new { text = BtnHelp[i] }, new { text = SupportDesk.Button[i] } },
             },
             resize_keyboard = true,
             is_persistent = true,
@@ -118,6 +119,22 @@ public sealed class SubscriberBot(
             await tg.SendToAsync(chatId, LotCommand(chatId, "/lot " + text, sub), ct, Kb(sub.Lang));
             return;
         }
+        if (SupportDesk.Button.Contains(text))
+        {
+            support.StartWriting(chatId);
+            await tg.SendToAsync(chatId, L(sub.Lang, "💬 سوال یا مشکل خود را بنویسید (یک پیام). مدیر همین‌جا جواب می‌دهد.",
+                "💬 Write your question or problem (one message). The admin answers right here."), ct,
+                JsonSerializer.Serialize(new { force_reply = true, input_field_placeholder = sub.Lang == "en" ? "Your message" : "پیام شما" }));
+            return;
+        }
+        if (support.TakeWriting(chatId, out var ticketId))
+        {
+            if (!text.StartsWith('/') && !IsButton(text))
+            {
+                await OnSupportMessageAsync(sub, text, ticketId, ct);
+                return;
+            }
+        }
         if (AutoTradeBot.Button.Contains(text))
         {
             await autoBot.ShowPanelAsync(chatId, ct);
@@ -153,6 +170,55 @@ public sealed class SubscriberBot(
 
         if (reply is null) await SendShopAsync(chatId, ct);
         else await tg.SendToAsync(chatId, reply, ct, Kb(sub.Lang));
+        // Phase 40: with an https address, "My account" also offers the page as an app inside Telegram.
+        if ((command == "/me" || Is(BtnMe)) && myPage.LinkFor(chatId) is { } meLink && meLink.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            && new Uri(meLink).GetLeftPart(UriPartial.Authority) is var pub)
+            await tg.SendToAsync(chatId, L(sub.Lang, "📱 صفحهٔ شما داخل تلگرام:", "📱 Your page inside Telegram:"), ct, JsonSerializer.Serialize(new
+            {
+                inline_keyboard = new[] { new[] { new { text = L(sub.Lang, "📱 باز کردن", "📱 Open"), web_app = new { url = pub.TrimEnd('/') + "/app" } } } },
+            }));
+    }
+
+    // ---------------------------------------------------------------- support (Phase 38)
+
+    private async Task OnSupportMessageAsync(Subscriber sub, string text, int ticketId, CancellationToken ct)
+    {
+        var (ticket, refused) = support.AddFromUser(sub.ChatId, sub.Display, text, ticketId, DateTime.UtcNow);
+        if (ticket is null)
+        {
+            await tg.SendToAsync(sub.ChatId, refused == "TOO_MANY"
+                ? L(sub.Lang, "⏳ پیام‌های زیادی فرستادید؛ لطفاً کمی صبر کنید تا مدیر جواب دهد.", "⏳ You sent many messages; please wait for the admin's answer.")
+                : L(sub.Lang, "پیام خالی بود.", "The message was empty."), ct, Kb(sub.Lang));
+            return;
+        }
+        await tg.SendToAsync(sub.ChatId, L(sub.Lang, $"✅ پیام شما رسید (شمارهٔ #{ticket.Id}). جواب همین‌جا می‌آید.",
+            $"✅ Your message arrived (ticket #{ticket.Id}). The answer comes right here."), ct, Kb(sub.Lang));
+        var (adminText, markup) = SupportDesk.AdminView(ticket);
+        await tg.SendToAsync(AdminId, adminText, ct, markup);
+    }
+
+    /// <summary>The admin's answer to a ticket goes to the user, with a button to write back.</summary>
+    public async Task<string> SupportAnswerAsync(int ticketId, string text, CancellationToken ct)
+    {
+        var ticket = support.AddFromAdmin(ticketId, text, DateTime.UtcNow);
+        if (ticket is null) return "❌ این پیام پشتیبانی پیدا نشد.";
+        var lang = Lang(ticket.ChatId);
+        var ok = await tg.SendToAsync(ticket.ChatId, L(lang, $"💬 <b>جواب پشتیبانی (#{ticket.Id})</b>\n\n", $"💬 <b>Support answer (#{ticket.Id})</b>\n\n") + Html(text.Trim()), ct,
+            JsonSerializer.Serialize(new { inline_keyboard = new[] { new[] { new { text = L(lang, "💬 جواب دادن", "💬 Reply"), callback_data = $"sp:u:{ticket.Id}" } } } }));
+        return ok ? $"✅ جواب #{ticket.Id} فرستاده شد." : "❌ نرسید (شاید کاربر ربات را بسته).";
+    }
+
+    /// <summary>sp:u:{id} from a user (write back); sp:r / sp:c from the admin are handled by the admin bot.</summary>
+    private async Task<string> SupportCallbackAsync(long fromId, string[] parts, string lang, CancellationToken ct)
+    {
+        if (parts[1] == "u" && int.TryParse(parts[2], out var id) && support.Get(id) is { } t && t.ChatId == fromId)
+        {
+            support.StartWriting(fromId, id);
+            await tg.SendToAsync(fromId, L(lang, "💬 پیام خود را بنویسید:", "💬 Write your message:"), ct,
+                JsonSerializer.Serialize(new { force_reply = true }));
+            return "";
+        }
+        return L(lang, "پیدا نشد", "Not found");
     }
 
     private string Welcome(Subscriber s, bool isNew)
@@ -276,7 +342,7 @@ public sealed class SubscriberBot(
     }
 
     private static bool IsButton(string text) =>
-        new[] { BtnBuy, BtnMe, BtnLast, BtnRecord, BtnHelp, BtnInvite, BtnHistory, BtnLang, BtnLot, AutoTradeBot.Button, PropBot.Button }.Any(b => b.Contains(text));
+        new[] { BtnBuy, BtnMe, BtnLast, BtnRecord, BtnHelp, BtnInvite, BtnHistory, BtnLang, BtnLot, AutoTradeBot.Button, PropBot.Button, SupportDesk.Button }.Any(b => b.Contains(text));
 
     private string LastSignal(Subscriber sub)
     {
@@ -762,6 +828,7 @@ public sealed class SubscriberBot(
             if (parts[1] == "stars") return await SendInvoiceAsync(fromId, pkg, lang, ct) ? "" : L(lang, "خطا، دوباره امتحان کنید", "Error, please try again");
             if (parts[1] == "crypto") { await StartCryptoAsync(fromId, pkg, lang, ct); return ""; }
         }
+        if (parts.Length == 3 && parts[0] == "sp" && parts[1] == "u") return await SupportCallbackAsync(fromId, parts, lang, ct);
         if (parts.Length == 2 && parts[0] == "dc")
         {
             var off = parts[1] == "off";

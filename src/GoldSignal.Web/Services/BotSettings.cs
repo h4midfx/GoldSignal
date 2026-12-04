@@ -35,6 +35,7 @@ public sealed class BotSettings
         public List<string>? LiveMarkets { get; set; }
         public int? MinScore { get; set; }
         public string? WalkForwardMonth { get; set; }
+        public List<string>? BlockedGroups { get; set; }
     }
 
     private readonly string _path;
@@ -48,6 +49,7 @@ public sealed class BotSettings
     private List<string> _liveMarkets = [];
     private int? _minScore;
     private string? _walkForwardMonth;
+    private List<string> _blocked = [];
     private readonly SignalSettings _signals;
 
     public BotSettings(IOptions<AppOptions> options)
@@ -70,6 +72,7 @@ public sealed class BotSettings
         _signals = options.Value.Signals;
         _minScore = saved.MinScore;
         _walkForwardMonth = saved.WalkForwardMonth;
+        _blocked = saved.BlockedGroups ?? [];
         if (_minScore is { } m) _signals.MinScore = m; // the one shared settings object: the worker and backtests see it
     }
 
@@ -82,6 +85,19 @@ public sealed class BotSettings
         {
             _minScore = Math.Clamp(score, 40, 95);
             _signals.MinScore = _minScore.Value;
+            Save();
+        }
+    }
+
+    /// <summary>Phase 39: groups (session:X, day:Fri…) whose signals are not sent.</summary>
+    public IReadOnlyList<string> BlockedGroups { get { lock (_lock) return [.. _blocked]; } }
+
+    public void SetBlocked(string key, bool blocked)
+    {
+        lock (_lock)
+        {
+            _blocked.Remove(key);
+            if (blocked) _blocked.Add(key);
             Save();
         }
     }
@@ -237,6 +253,7 @@ public sealed class BotSettings
             LiveMarkets = _liveMarkets,
             MinScore = _minScore,
             WalkForwardMonth = _walkForwardMonth,
+            BlockedGroups = _blocked,
         }, Json));
     }
 }

@@ -25,6 +25,7 @@ public sealed class TelegramBot(
     JournalAdmin journalAdmin,
     MarketShadowService marketShadow,
     WalkForwardService walkForward,
+    SupportDesk support,
     AutoTradeBot autoBot,
     PropBot propBot,
     UptimeService uptime,
@@ -308,6 +309,14 @@ public sealed class TelegramBot(
         var adminId = long.Parse(options.Value.TelegramChatId, CultureInfo.InvariantCulture);
         if (await autoBot.HandleTextAsync(adminId, messageId, text, ct)) return;
         if (await propBot.HandleTextAsync(adminId, text, ct)) return;
+        if (support.TakeAdminReply() is { } replyTo)
+        {
+            if (!text.TrimStart().StartsWith('/') && !IsKeyboardButton(text.Trim()))
+            {
+                await notifier.SendTextAsync(await subscribers.SupportAnswerAsync(replyTo, text, ct), ct, Keyboard);
+                return;
+            }
+        }
         var trimmed = text.Trim();
         if (_askPrefix is { } prefix)
         {
@@ -358,6 +367,7 @@ public sealed class TelegramBot(
         inline_keyboard = new[]
         {
             new[] { B("👥 کاربران", "cmd:/users"), B("📈 فعالیت و در خطر رفتن", "cmd:/activity"), B("💳 پرداخت‌ها", "cmd:/payments") },
+            new[] { B("💬 پیام‌های پشتیبانی", "cmd:/tickets") },
             new[] { B("⚙️ تنظیمات فروش", "cmd:/sales"), B("✏️ تغییر تنظیمات", "ask:/sales") },
             new[] { B("🎁 هدیه / دسترسی رایگان", "ask:/give"), B("➖ کم کردن سیگنال", "ask:/take") },
             new[] { B("⛔ بلاک", "ask:/block"), B("✅ آزاد کردن", "ask:/unblock") },
@@ -379,7 +389,7 @@ public sealed class TelegramBot(
             new[] { B("📤 فایل CSV همهٔ سیگنال‌ها", "cmd:/export"), B("💾 پشتیبان همین حالا", "cmd:/backup") },
             new[] { B("💱 قیمت بروکر", "cmd:/offset"), B("💱 تنظیم با قیمت بروکر", "ask:/offset broker") },
             new[] { B("🧪 اجرای بک‌تست", "cmd:/backtest run"), B("🌑 BTC و بازار سایه‌ای", "cmd:/markets") },
-            new[] { B("🔬 چک ماهانهٔ استراتژی (همین حالا)", "cmd:/walkforward") },
+            new[] { B("🔬 چک ماهانهٔ استراتژی (همین حالا)", "cmd:/walkforward"), B("🧹 ستاپ‌های ضعیف", "cmd:/weak") },
         },
     });
 
@@ -468,6 +478,7 @@ public sealed class TelegramBot(
             ("/score", _) => (reports.ScoreText(), Keyboard),
             ("/markets", _) => marketShadow.Command(text),
             ("/walkforward", _) => (walkForward.Command(t), Keyboard),
+            ("/weak", _) => walkForward.WeakCommand(t),
             ("/week", _) => (reports.WeeklyReport(DateTime.UtcNow), Keyboard),
             ("/close", _) => CloseCommand(t),
             (_, BtnClose) => CloseCommand("/close"),
@@ -475,6 +486,7 @@ public sealed class TelegramBot(
             ("/export", _) => ("📤 فایل CSV همهٔ سیگنال‌ها را می‌فرستم…", Keyboard),
             ("/backup", _) => ("💾 پشتیبان کامل را می‌سازم و می‌فرستم…", Keyboard),
             ("/activity", _) => subscribers.ActivityView(),
+            ("/tickets", _) => support.Inbox(settings),
             ("/journal", _) => JournalCommand(t),
             ("/report", _) or (_, BtnReport) => (reports.DailyReport(DateTime.UtcNow), Keyboard),
             ("/backtest", _) or (_, BtnBacktest) => (BacktestCommand(t), Keyboard),
@@ -591,7 +603,18 @@ public sealed class TelegramBot(
         var from = cb.GetProperty("from").GetProperty("id").GetInt64().ToString(CultureInfo.InvariantCulture);
         var data = cb.TryGetProperty("data", out var d) ? d.GetString() ?? "" : "";
         string note = "";
-        if ((data.StartsWith("buy:") || data.StartsWith("pay:") || data.StartsWith("dc:"))
+        if (data.StartsWith("sp:") && from == options.Value.TelegramChatId && data.Split(':') is [_, "r" or "c", var spId] && int.TryParse(spId, out var ticketId))
+        {
+            if (data[3] == 'r')
+            {
+                support.StartAdminReply(ticketId);
+                await notifier.SendTextAsync($"↩️ جواب برای #{ticketId} را بنویسید (پیام بعدی شما برای کاربر فرستاده می‌شود):", ct,
+                    JsonSerializer.Serialize(new { force_reply = true }));
+                note = "";
+            }
+            else note = support.Close(ticketId) is null ? "پیدا نشد" : $"✅ #{ticketId} بسته شد";
+        }
+        else if ((data.StartsWith("buy:") || data.StartsWith("pay:") || data.StartsWith("dc:") || data.StartsWith("sp:u:"))
             && await subscribers.HandleCallbackAsync(long.Parse(from, CultureInfo.InvariantCulture), data, ct) is { } shopNote)
         {
             note = shopNote;

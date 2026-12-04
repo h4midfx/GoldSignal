@@ -18,6 +18,7 @@ public static class WebLogin
     /// <summary>Pages anyone may open: the login, the public status page, the EA feed (own key) and subscriber pages (own key).</summary>
     public static bool IsPublicPath(string path) =>
         path is "/login.html" or "/api/login" or "/style.css" or "/status.html" or "/status" or "/api/public/status" or "/api/ea/signals"
+        || path is "/track" or "/app" or "/api/app/auth"
         || path.StartsWith("/me/", StringComparison.Ordinal);
 
     /// <summary>

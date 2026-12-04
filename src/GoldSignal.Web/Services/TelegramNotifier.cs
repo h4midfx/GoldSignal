@@ -44,8 +44,16 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
     {
         await SendAsync(NewSignalText(s, forChannel: false), ct, JournalButtons(s.Id));
         if (!HasChannel || s.IsDemo && ChannelTeaser) return;
-        await SendAsync(ChannelTeaser ? TeaserText(s, await BotUsernameAsync(ct), subs.Sales.TrialSignals) : NewSignalText(s, forChannel: true),
-                        ct, chatId: options.Value.TelegramChannelId);
+        await SendAsync((ChannelTeaser ? TeaserText(s, await BotUsernameAsync(ct), subs.Sales.TrialSignals) : NewSignalText(s, forChannel: true))
+                        + ProofLine(s, options.Value.PublicUrl), ct, chatId: options.Value.TelegramChannelId);
+    }
+
+    /// <summary>Phase 37: the fingerprint under each channel signal, and where to check it.</summary>
+    public static string ProofLine(Signal s, string? publicUrl)
+    {
+        var url = string.IsNullOrWhiteSpace(publicUrl) ? "" : publicUrl.TrimEnd('/') + "/track";
+        return $"\n\n🔏 اثر انگشت سیگنال #{s.Id}: <code>{SignalProof.Short(s)}</code>" +
+               (url.Length > 0 ? $"\nبعداً همه می‌توانند ببینند که هیچ سطحی عوض نشده: {url}" : "\n(بعد از بسته شدن، سطح‌ها با همین اثر انگشت قابل بررسی است.)");
     }
 
     private string? _botUsername;
@@ -85,6 +93,7 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
             var d = s.PriceDigits;
             string F(double v) => v.ToString("F" + d, CultureInfo.InvariantCulture);
             sb.Append($"\n\n📋 سطح‌های این سیگنال: ورود {F(s.Entry)} | حد ضرر {F(s.StopLoss)} | TP1 {F(s.Tp1)} | TP2 {F(s.Tp2)} | TP3 {F(s.Tp3)}");
+            sb.Append($"\n🔏 <code>{System.Net.WebUtility.HtmlEncode(SignalProof.Canonical(s))}</code> → SHA-256 = <code>{SignalProof.Short(s)}</code>…");
         }
         var link = BotLink(botUsername);
         if (link.Length > 0) sb.Append($"\n\n💎 سیگنال‌های بعدی را زودتر بگیرید: {link}");

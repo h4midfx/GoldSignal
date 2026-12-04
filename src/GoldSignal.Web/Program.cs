@@ -26,11 +26,14 @@ builder.Services.AddHttpClient("telegram", c => c.Timeout = TimeSpan.FromSeconds
 
 static HttpClient Client(IServiceProvider sp, string name) => sp.GetRequiredService<IHttpClientFactory>().CreateClient(name);
 
+// Real prices: Twelve Data, with Yahoo (gold future GC=F / BTC) as the automatic backup when it fails (Phase 36).
+builder.Services.AddSingleton(sp => new FallbackCandleProvider(
+    new TwelveDataProvider(Client(sp, "prices"), sp.GetRequiredService<IOptions<AppOptions>>()),
+    new YahooProvider(Client(sp, "prices")),
+    sp.GetRequiredService<IOptions<AppOptions>>().Value.DataFolder, sp.GetRequiredService<ILogger<FallbackCandleProvider>>()));
 // The broker price offset wraps the real source.
 builder.Services.AddSingleton<ICandleProvider>(sp => new OffsetCandleProvider(
-    useRealData
-        ? new TwelveDataProvider(Client(sp, "prices"), sp.GetRequiredService<IOptions<AppOptions>>())
-        : new DemoCandleProvider(),
+    useRealData ? sp.GetRequiredService<FallbackCandleProvider>() : new DemoCandleProvider(),
     sp.GetRequiredService<BotSettings>()));
 
 builder.Services.AddSingleton(sp => new NewsService(
@@ -49,6 +52,7 @@ builder.Services.AddSingleton<SubscriberBot>();
 builder.Services.AddSingleton<ShadowService>();
 builder.Services.AddSingleton<MarketShadowService>();
 builder.Services.AddSingleton<JournalAdmin>();
+builder.Services.AddSingleton<SupportDesk>();
 builder.Services.AddSingleton<WalkForwardService>();
 builder.Services.AddHttpClient("metaapi", c => c.Timeout = TimeSpan.FromSeconds(60));
 builder.Services.AddSingleton(sp => new MetaApiClient(
@@ -272,6 +276,18 @@ app.MapGet("/admin/users", (SubscriberStore subs, AutoTradeStore autoAccounts, B
     return Results.Content(UserActivity.Html(rows, UserActivity.Summary(rows, autoAccounts.All().Select(a => a.ChatId), now), settings, now), "text/html; charset=utf-8");
 });
 // A subscriber's private page (the long random key is the only access check; same answer for wrong and blocked keys).
+// Phase 40: the subscriber page as a Telegram mini app (Telegram signs who the user is).
+app.MapGet("/app", () => Results.Content(MiniApp.Shell, "text/html; charset=utf-8"));
+app.MapPost("/api/app/auth", async (HttpContext ctx, MyPage page, IOptionsMonitor<AppOptions> o) =>
+{
+    using var doc = await System.Text.Json.JsonDocument.ParseAsync(ctx.Request.Body);
+    var initData = doc.RootElement.TryGetProperty("initData", out var d) ? d.GetString() ?? "" : "";
+    if (MiniApp.Validate(initData, o.CurrentValue.TelegramBotToken, DateTime.UtcNow) is not { } userId) return Results.StatusCode(403);
+    return page.LinkFor(userId) is { } link ? Results.Json(new { url = new Uri(link).PathAndQuery }) : Results.NotFound();
+});
+// Phase 37: the public track record with every signal's fingerprint.
+app.MapGet("/track", (SignalStore store, BotSettings settings) =>
+    Results.Content(TrackPage.Render(store.GetAll(), settings, DateTime.UtcNow), "text/html; charset=utf-8"));
 app.MapGet("/me/{key}", (string key, MyPage page) =>
     page.Render(key, DateTime.UtcNow) is { } html ? Results.Content(html, "text/html; charset=utf-8") : Results.NotFound());
 
