@@ -639,7 +639,7 @@ public sealed class TelegramBot(
             }
             else note = support.Close(ticketId) is null ? "پیدا نشد" : $"✅ #{ticketId} بسته شد";
         }
-        else if ((data.StartsWith("buy:") || data.StartsWith("pay:") || data.StartsWith("dc:") || data.StartsWith("sp:u:") || data.StartsWith("us:") || data.StartsWith("uj:") || data.StartsWith("m:") || data.StartsWith("ai:"))
+        else if ((data.StartsWith("buy:") || data.StartsWith("pay:") || data.StartsWith("dc:") || data.StartsWith("sp:u:") || data.StartsWith("us:") || data.StartsWith("uj:") || data.StartsWith("m:") || data.StartsWith("ai:") || data.StartsWith("rt:"))
             && await subscribers.HandleCallbackAsync(long.Parse(from, CultureInfo.InvariantCulture), data, ct,
                 cb.TryGetProperty("message", out var tapped) && tapped.TryGetProperty("message_id", out var tappedId) ? tappedId.GetInt64() : 0) is { } shopNote)
         {

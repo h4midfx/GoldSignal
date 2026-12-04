@@ -243,6 +243,7 @@ public sealed class AiAssistant(IOptions<AppOptions> options, MarketState market
             };
             if (webSearch) p = p with { Tools = [new BetaWebSearchTool20260209 { MaxUses = 3 }] };
             var response = await Client.Beta.Messages.Create(p, ct);
+            CountUsage(response.Usage.InputTokens, response.Usage.OutputTokens);
             if (response.StopReason == "refusal")
             {
                 log.LogWarning("The AI declined a request");
@@ -259,6 +260,29 @@ public sealed class AiAssistant(IOptions<AppOptions> options, MarketState market
             log.LogWarning(ex, "AI request failed");
             return null;
         }
+    }
+
+    // ---------------------------------------------------------------- Phase 82: usage today (for the dashboard)
+
+    private DateTime _usageDay;
+    private int _calls;
+    private long _tokensIn, _tokensOut;
+
+    private void CountUsage(long tokensIn, long tokensOut)
+    {
+        lock (_lock)
+        {
+            if (_usageDay != DateTime.UtcNow.Date) { _usageDay = DateTime.UtcNow.Date; _calls = 0; _tokensIn = 0; _tokensOut = 0; }
+            _calls++;
+            _tokensIn += tokensIn;
+            _tokensOut += tokensOut;
+        }
+    }
+
+    /// <summary>AI requests and tokens since midnight UTC (counts restart with the bot).</summary>
+    public (int Calls, long TokensIn, long TokensOut) UsageToday()
+    {
+        lock (_lock) return _usageDay == DateTime.UtcNow.Date ? (_calls, _tokensIn, _tokensOut) : (0, 0, 0);
     }
 
     /// <summary>What the AI is told about the market right now (plain text).</summary>

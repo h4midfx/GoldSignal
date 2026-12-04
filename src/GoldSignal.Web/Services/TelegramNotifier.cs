@@ -348,8 +348,12 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
 
     /// <summary>Sends a message to any chat. Returns false when Telegram refused it (for example the user blocked the bot).</summary>
     /// <param name="silent">Phase 55: no sound or vibration (everything except signals, trade updates and alerts the user asked for).</param>
+    /// <summary>Phase 77: set at start-up; true while the user is in their quiet hours (messages then arrive without sound).</summary>
+    public Func<long, bool>? IsQuiet { get; set; }
+
     public async Task<bool> SendToAsync(long chatId, string html, CancellationToken ct, string? replyMarkupJson = null, bool silent = false)
     {
+        silent |= IsQuiet?.Invoke(chatId) == true;
         var body = new Dictionary<string, object?> { ["chat_id"] = chatId, ["text"] = html, ["parse_mode"] = "HTML" };
         if (silent) body["disable_notification"] = true;
         // Telegram refuses "reply_markup": null ("object expected as reply markup"), so leave it out when there is none.
@@ -375,7 +379,7 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
     }
 
     public Task SendPhotoToChatAsync(long chatId, byte[] png, string caption, CancellationToken ct, bool silent = false) =>
-        png.Length == 0 ? Task.CompletedTask : SendPhotoToAsync(chatId.ToString(CultureInfo.InvariantCulture), png, caption, ct, silent);
+        png.Length == 0 ? Task.CompletedTask : SendPhotoToAsync(chatId.ToString(CultureInfo.InvariantCulture), png, caption, ct, silent || IsQuiet?.Invoke(chatId) == true);
 
     /// <summary>
     /// Calls any Telegram Bot API method with a JSON body. Returns the "result" element, or null on failure.

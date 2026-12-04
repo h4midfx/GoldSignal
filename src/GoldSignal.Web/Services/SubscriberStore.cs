@@ -201,6 +201,16 @@ public sealed class Subscriber
     public string? LossStopNoticeFor { get; set; }
     /// <summary>Phase 65: no "AI news analysis ready" notes.</summary>
     public bool AiNewsOff { get; set; }
+    /// <summary>Phase 77: quiet hours in the user's own time (messages arrive without sound). Null = off.</summary>
+    public int? QuietFrom { get; set; }
+    public int? QuietTo { get; set; }
+    /// <summary>Phase 78: no "close to TP1 / TP3" reminders.</summary>
+    public bool ProgressOff { get; set; }
+    /// <summary>Phase 79: no chart picture with new signals.</summary>
+    public bool PhotoOff { get; set; }
+    /// <summary>Phase 83: no Sunday "your week" report; the last week it was sent for.</summary>
+    public bool WeeklyOff { get; set; }
+    public string? LastWeeklyFor { get; set; }
 
     public bool IsVip(DateTime nowUtc) => Unlimited || VipUntilUtc > nowUtc;
     /// <summary>The discount in percent that applies right now (0 = none).</summary>

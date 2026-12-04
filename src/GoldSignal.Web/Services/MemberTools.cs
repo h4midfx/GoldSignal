@@ -15,7 +15,7 @@ public static class MemberTools
     // ---------------------------------------------------------------- Phase 54: personal journal
 
     /// <summary>Phase 54 journal buttons; Phase 67 adds «🧠 Why this signal?» when the AI is on.</summary>
-    public static string JournalButtons(long signalId, string lang, bool ai = false)
+    public static string JournalButtons(long signalId, string lang, bool ai = false, string? copy = null)
     {
         var rows = new List<object[]>
         {
@@ -25,6 +25,7 @@ public static class MemberTools
                 new { text = L(lang, "❌ نگرفتم", "❌ Skipped"), callback_data = $"uj:s:{signalId}" },
             },
         };
+        if (copy is not null) rows.Add([new { text = L(lang, "📋 کپی ورود / SL / TP", "📋 Copy entry / SL / TP"), copy_text = new { text = copy } }]);
         if (ai) rows.Add([new { text = L(lang, "🧠 چرا این سیگنال؟ (AI)", "🧠 Why this signal? (AI)"), callback_data = $"ai:why:{signalId}" }]);
         return System.Text.Json.JsonSerializer.Serialize(new { inline_keyboard = rows });
     }
@@ -77,6 +78,80 @@ public static class MemberTools
                 sb.AppendLine($"#{s.Id} {Market(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")} — {result}");
             }
         }
+        return sb.ToString();
+    }
+
+    // ---------------------------------------------------------------- Phase 80: copy button
+
+    /// <summary>The signal's numbers in one line, for pasting into MT5 or a notes app.</summary>
+    public static string CopyText(Signal s)
+    {
+        string P(double v) => v.ToString(v >= 1000 ? "0.##" : "0.####", CultureInfo.InvariantCulture);
+        var type = s.OrderType == OrderType.Market ? "" : " " + s.OrderType.ToString().ToUpperInvariant();
+        return $"{Market(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")}{type} {P(s.Entry)} SL {P(s.StopLoss)} TP1 {P(s.Tp1)} TP2 {P(s.Tp2)} TP3 {P(s.Tp3)}";
+    }
+
+    // ---------------------------------------------------------------- Phase 77: quiet hours
+
+    /// <summary>Is <paramref name="hour"/> (the user's local hour) inside the quiet hours? Works across midnight.</summary>
+    public static bool InQuiet(int? from, int? to, int hour)
+    {
+        if (from is not { } f || to is not { } t || f == t) return false;
+        return f < t ? hour >= f && hour < t : hour >= f || hour < t;
+    }
+
+    public static readonly (int From, int To)[] QuietChoices = [(22, 7), (23, 8), (0, 8), (21, 6)];
+
+    public static string QuietName(int? from, int? to, string lang) =>
+        from is { } f && to is { } t ? $"{f:00}:00–{t:00}:00" : L(lang, "خاموش", "off");
+
+    // ---------------------------------------------------------------- Phase 81: rate a signal
+
+    public static bool Skipped(Subscriber u, long signalId) => u.Journal.TryGetValue(signalId, out var took) && !took;
+
+    public static string RateButtons(long signalId, string lang) => System.Text.Json.JsonSerializer.Serialize(new
+    {
+        inline_keyboard = new[]
+        {
+            new[]
+            {
+                new { text = L(lang, "👍 سیگنال خوبی بود", "👍 Good signal"), callback_data = $"rt:u:{signalId}" },
+                new { text = L(lang, "👎 خوب نبود", "👎 Not good"), callback_data = $"rt:d:{signalId}" },
+            },
+        },
+    });
+
+    /// <summary>👍 and 👎 of signals that closed since <paramref name="fromUtc"/>.</summary>
+    public static (int Up, int Down) Ratings(IEnumerable<Signal> all, DateTime fromUtc)
+    {
+        var votes = all.Where(s => s.ClosedUtc >= fromUtc).SelectMany(s => s.Ratings.Values).ToList();
+        return (votes.Count(v => v), votes.Count(v => !v));
+    }
+
+    // ---------------------------------------------------------------- Phase 83: "your week"
+
+    /// <summary>The Sunday summary of the trades the user marked «✅ I took it». Null when there were none.</summary>
+    public static string? WeekText(Subscriber u, IReadOnlyList<Signal> all, IEnumerable<Subscriber> everyone, DateTime fromUtc, string lang)
+    {
+        var mine = all.Where(s => !s.IsDemo && s.Status == SignalStatus.Closed && s.ResultR is not null && s.ClosedUtc >= fromUtc
+                                  && u.Journal.TryGetValue(s.Id, out var took) && took).ToList();
+        if (mine.Count == 0) return null;
+        var wins = mine.Count(s => s.ResultR > 0.05);
+        var losses = mine.Count(s => s.ResultR < -0.05);
+        var total = mine.Sum(s => s.ResultR!.Value);
+        var rank = Ranking(everyone, all, fromUtc);
+        var place = rank.FindIndex(x => x.User.ChatId == u.ChatId) + 1;
+        var sb = new StringBuilder(L(lang, "📅 <b>هفتهٔ شما</b>\n\n", "📅 <b>Your week</b>\n\n"));
+        sb.AppendLine(L(lang, $"معامله‌های بسته‌شده: <b>{mine.Count}</b> ({wins} برد، {losses} باخت)", $"Closed trades: <b>{mine.Count}</b> ({wins} won, {losses} lost)"));
+        sb.AppendLine(L(lang, $"نتیجه: <b>{R(total)}</b>", $"Result: <b>{R(total)}</b>"));
+        if (u.AccountSize is { } size)
+        {
+            var money = (total * u.RiskPercent / 100 * size).ToString("+0;-0;0", CultureInfo.InvariantCulture);
+            sb.AppendLine(L(lang, $"💵 با ریسک {u.RiskPercent:0.##}٪ ≈ <b>{money} دالر</b>", $"💵 At {u.RiskPercent:0.##}% risk ≈ <b>${money}</b>"));
+        }
+        if (place > 0) sb.AppendLine(L(lang, $"🏆 رتبهٔ شما در جدول هفته: <b>{place}</b> از {rank.Count}", $"🏆 Your place on the weekly board: <b>{place}</b> of {rank.Count}"));
+        sb.Append(total >= 0 ? L(lang, "\nآفرین! با همین نظم ادامه دهید.", "\nWell done! Keep the same discipline.")
+                             : L(lang, "\nهفتهٔ سختی بود؛ ریسک را کوچک نگه دارید، هفتهٔ بعد فرصت تازه است.", "\nA hard week; keep the risk small, next week is a new chance."));
         return sb.ToString();
     }
 

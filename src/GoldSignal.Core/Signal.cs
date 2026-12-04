@@ -47,6 +47,8 @@ public sealed class Signal
     /// <summary>Phase 71: the "almost at TP1" and "trail the stop toward TP3" notes were sent.</summary>
     public bool NearTp1Noted { get; set; }
     public bool NearTp3Noted { get; set; }
+    /// <summary>Phase 81: members' 👍 (true) / 👎 (false) after the signal closed.</summary>
+    public Dictionary<long, bool> Ratings { get; set; } = [];
     /// <summary>Money at risk if the stop loss is hit, from the risk settings when the signal was made.</summary>
     public double? RiskMoney { get; set; }
     /// <summary>Suggested position size in lots for <see cref="RiskMoney"/>.</summary>

@@ -298,3 +298,13 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **73** 💎 Buy → «🎁 Buy as a gift»: after paying with Stars the buyer gets a one-time link (`?start=gift_CODE`, 90 days) for a friend; the buyer is told when it is used.
 - **74** Dashboard links: `/admin/users.csv` and `/admin/payments.csv` (open in Excel).
 - **75** Support tickets have «🧠 پیش‌نویس AI»: the AI writes a reply draft, «✅ همین را بفرست» sends it.
+
+## Step 77–83 features (quiet hours, more settings, copy button, ratings, weekly report)
+
+- **77** ⚙️ → «🌙 Quiet hours» (22–07, 23–08, 00–08, 21–06 in the user's own time): every message, even signals, arrives without sound.
+- **78** ⚙️ switch for the close-to-TP reminders.
+- **79** ⚙️ switch for the chart picture sent with new signals.
+- **80** «📋 Copy entry / SL / TP» button under each signal copies one line like `XAUUSD SELL LIMIT 2650.5 SL 2660 TP1 2640 TP2 2630 TP3 2615.25`.
+- **81** When a signal closes, members who took it can tap 👍 / 👎; the dashboard shows the 30-day result.
+- **82** Dashboard card: AI requests and tokens today.
+- **83** Sunday from 19:00 (user's time): «📅 Your week» with the user's own marked trades, result and place on the leaderboard (switch in ⚙️).

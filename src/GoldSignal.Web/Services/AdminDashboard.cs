@@ -27,7 +27,12 @@ public static class AdminDashboard
         int OpenTickets,
         IReadOnlyList<(string Name, string Value)> Strategy,
         string? LiveCrypto,
-        string Zone);
+        string Zone,
+        int AiCalls = 0,
+        long AiTokens = 0,
+        bool AiOn = false,
+        int ThumbsUp = 0,
+        int ThumbsDown = 0);
 
     private static string H(string s) => WebUtility.HtmlEncode(s);
     private static string R(double v) => v.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture);
@@ -81,6 +86,10 @@ public static class AdminDashboard
             $"{d.Week.Payments} پرداخت · خریدار اول {d.Week.FirstBuyers} · کاربر جدید {d.Week.NewUsers}"));
         sb.Append(Card("پرداخت منتظر", d.PendingPayments.ToString(CultureInfo.InvariantCulture), "در تلگرام تأیید کنید", d.PendingPayments > 0 ? "warn" : ""));
         sb.Append(Card("پشتیبانی باز", d.OpenTickets.ToString(CultureInfo.InvariantCulture), "👑 → 💬", d.OpenTickets > 0 ? "warn" : ""));
+        sb.Append(Card("🧠 AI امروز", d.AiOn ? d.AiCalls.ToString(CultureInfo.InvariantCulture) : "خاموش",
+            d.AiOn ? $"{d.AiTokens.ToString("N0", CultureInfo.InvariantCulture)} توکن (از روشن شدن ربات)" : "کلید Anthropic تنظیم نشده"));
+        var votes = d.ThumbsUp + d.ThumbsDown;
+        sb.Append(Card("👍 نظر اعضا ۳۰ روز", votes == 0 ? "—" : $"{100.0 * d.ThumbsUp / votes:0}٪", $"👍 {d.ThumbsUp} · 👎 {d.ThumbsDown}", votes > 0 && d.ThumbsDown > d.ThumbsUp ? "warn" : ""));
         sb.Append("</div>");
 
         sb.Append("<h2>آخرین سیگنال‌ها</h2><table><tr><th>#</th><th>بازار</th><th>جهت</th><th>ورود</th><th>SL</th><th>وضعیت</th><th>نتیجه</th><th>کاربران</th></tr>");

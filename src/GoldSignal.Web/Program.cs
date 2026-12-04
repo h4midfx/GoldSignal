@@ -75,6 +75,11 @@ builder.Services.AddHttpClient("telegram-poll", c => c.Timeout = TimeSpan.FromSe
 builder.Services.AddHostedService<TelegramBot>();
 
 var app = builder.Build();
+// Phase 77: messages to users in their quiet hours arrive without sound.
+{
+    var subscriberBot = app.Services.GetRequiredService<SubscriberBot>();
+    app.Services.GetRequiredService<TelegramNotifier>().IsQuiet = subscriberBot.IsQuietNow;
+}
 
 if (!useRealData)
     app.Logger.LogWarning("DEMO MODE: prices are made up. Set GoldSignal:DataProvider=TwelveData and an API key for real prices.");
@@ -271,7 +276,7 @@ api.MapGet("/sessions", () => MarketClock.Snapshot(DateTime.UtcNow));
 app.MapGet("/status", () => Results.Redirect("/status.html"));
 // Phase 62: the admin dashboard (not a public path: the web password protects it once online).
 app.MapGet("/admin", (MarketState state, SignalStore store, ReportService reports, ShadowService shadow, SubscriberStore subs, SupportDesk support,
-    BotSettings settings, IOptions<AppOptions> o) =>
+    BotSettings settings, AiAssistant ai, IOptions<AppOptions> o) =>
 {
     var now = DateTime.UtcNow;
     var adminId = long.TryParse(o.Value.TelegramChatId, out var id) ? id : 0;
@@ -283,6 +288,9 @@ app.MapGet("/admin", (MarketState state, SignalStore store, ReportService report
         SalesReport.Count(payments, users, now.AddDays(-7), now), payments.Count(p => p.Status == "pending"), support.OpenTickets().Count,
         BotSettings.StrategyKeys.Keys.Select(k => (k, BotSettings.Read(signals, k).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))).ToList(),
         settings.LiveCrypto, settings.BotZone.Label);
+    var usage = ai.UsageToday();
+    var (up, down) = MemberTools.Ratings(store.GetRecent(200), now.AddDays(-30));
+    data = data with { AiOn = ai.Enabled, AiCalls = usage.Calls, AiTokens = usage.TokensIn + usage.TokensOut, ThumbsUp = up, ThumbsDown = down };
     return Results.Content(AdminDashboard.Html(data), "text/html; charset=utf-8");
 });
 // The admin's user table (not a public path, so the web password protects it once online).
