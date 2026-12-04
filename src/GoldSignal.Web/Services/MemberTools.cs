@@ -68,6 +68,11 @@ public static class MemberTools
             sb.AppendLine(L(lang, $"❌ نگرفتم: {skipped.Count}" + (skippedClosed.Count > 0 ? $" (اگر می‌گرفتید: {R(skippedClosed.Sum(s => s.ResultR!.Value))})" : ""),
                                   $"❌ Skipped: {skipped.Count}" + (skippedClosed.Count > 0 ? $" (had you taken them: {R(skippedClosed.Sum(s => s.ResultR!.Value))})" : "")));
         if (unmarked > 0) sb.AppendLine(L(lang, $"❔ بدون علامت: {unmarked}", $"❔ Not marked: {unmarked}"));
+        if (Streaks(closed) is var (cur, curWin, best) && best >= 2)
+            sb.AppendLine(cur >= 2
+                ? L(lang, curWin ? $"🔥 {cur} برد پشت سر هم (بهترین: {best})" : $"🧊 {cur} باخت پشت سر هم — آرام بمانید، ریسک را کم نکنید و زیاد هم نکنید (بهترین برد پیاپی: {best})",
+                          curWin ? $"🔥 {cur} wins in a row (best: {best})" : $"🧊 {cur} losses in a row — stay calm, keep your risk the same (best win streak: {best})")
+                : L(lang, $"🔥 بهترین برد پیاپی: {best}", $"🔥 Best win streak: {best}"));
         var received = mine.Count(s => s.SentTo.Contains(u.ChatId));
         if (received > 0)
         {
@@ -85,6 +90,100 @@ public static class MemberTools
                 sb.AppendLine($"#{s.Id} {Market(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")} — {result}");
             }
         }
+        return sb.ToString();
+    }
+
+    // ---------------------------------------------------------------- Phase 111: streaks
+
+    /// <summary>Current streak (length, is it a win streak) and the best win streak, oldest to newest by close time. Breakeven trades are ignored.</summary>
+    public static (int Current, bool CurrentWin, int BestWin) Streaks(IEnumerable<Signal> closed)
+    {
+        int cur = 0, best = 0, run = 0;
+        bool curWin = false;
+        foreach (var s in closed.Where(s => s.ResultR is { } r && Math.Abs(r) > 0.05).OrderBy(s => s.TradeClosedUtc ?? s.CreatedUtc).ThenBy(s => s.Id))
+        {
+            var win = s.ResultR > 0;
+            if (cur > 0 && win == curWin) cur++; else { cur = 1; curWin = win; }
+            run = win ? run + 1 : 0;
+            best = Math.Max(best, run);
+        }
+        return (cur, curWin, best);
+    }
+
+    // ---------------------------------------------------------------- Phases 112–115: my breakdown
+
+    /// <summary>Phase 112: the session a signal was sent in (by UTC hour).</summary>
+    public static string SessionOf(DateTime utc, string lang) => utc.Hour switch
+    {
+        >= 22 or < 7 => L(lang, "🌏 آسیا", "🌏 Asia"),
+        < 12 => L(lang, "🇬🇧 لندن", "🇬🇧 London"),
+        < 16 => L(lang, "🔥 لندن + نیویورک", "🔥 London + New York"),
+        _ => L(lang, "🇺🇸 نیویورک", "🇺🇸 New York"),
+    };
+
+    private static string Group(string name, IReadOnlyList<Signal> list, string lang)
+    {
+        var wins = list.Count(s => s.ResultR > 0.05);
+        var decided = list.Count(s => Math.Abs(s.ResultR!.Value) > 0.05);
+        var rate = decided > 0 ? 100 * wins / decided : 0;
+        return L(lang, $"{name}: <b>{R(list.Sum(s => s.ResultR!.Value))}</b> ({list.Count} معامله، {rate}٪ برد)",
+                       $"{name}: <b>{R(list.Sum(s => s.ResultR!.Value))}</b> ({list.Count} trades, {rate}% won)");
+    }
+
+    /// <summary>Phases 112–115: the member's closed taken trades split by session, side, order type, weekday and score. Null when there are fewer than 3.</summary>
+    public static string BreakdownText(Subscriber u, IReadOnlyList<Signal> all, string lang)
+    {
+        var closed = all.Where(s => !s.IsDemo && u.Journal.TryGetValue(s.Id, out var t) && t && s.Status == SignalStatus.Closed && s.ResultR is not null).ToList();
+        var sb = new StringBuilder(L(lang, "📊 <b>تحلیل معاملات من</b>\n", "📊 <b>My breakdown</b>\n"));
+        if (closed.Count < 3)
+            return sb.Append(L(lang, "\nبرای این بخش دست‌کم ۳ معاملهٔ بسته‌شده با «✅ گرفتم» لازم است.",
+                                     "\nThis needs at least 3 closed trades marked «✅ I took it».")).ToString();
+
+        // 112 by session
+        sb.AppendLine(L(lang, "\n<b>🕐 بر اساس سشن</b>", "\n<b>🕐 By session</b>"));
+        var sessions = closed.GroupBy(s => SessionOf(s.CreatedUtc, lang)).OrderByDescending(g => g.Sum(s => s.ResultR!.Value)).ToList();
+        foreach (var g in sessions) sb.AppendLine(Group(g.Key, g.ToList(), lang));
+
+        // 113 by side and order type
+        sb.AppendLine(L(lang, "\n<b>↕️ خرید / فروش</b>", "\n<b>↕️ Buy / sell</b>"));
+        foreach (var g in closed.GroupBy(s => s.Side).OrderBy(g => g.Key))
+            sb.AppendLine(Group(g.Key == Side.Buy ? L(lang, "🟢 خرید", "🟢 Buy") : L(lang, "🔴 فروش", "🔴 Sell"), g.ToList(), lang));
+        sb.AppendLine(L(lang, "\n<b>📋 نوع سفارش</b>", "\n<b>📋 Order type</b>"));
+        foreach (var g in closed.GroupBy(s => s.OrderType).OrderBy(g => g.Key))
+            sb.AppendLine(Group(g.Key == OrderType.Market ? L(lang, "⚡ مارکت", "⚡ Market") : L(lang, "⏳ لیمیت", "⏳ Limit"), g.ToList(), lang));
+
+        // 114 hold time and weekday
+        var held = closed.Where(s => s.TradeClosedUtc is { } c && c > s.CreatedUtc).Select(s => (s.TradeClosedUtc!.Value - s.CreatedUtc).TotalHours).ToList();
+        sb.AppendLine(L(lang, "\n<b>📅 زمان</b>", "\n<b>📅 Timing</b>"));
+        if (held.Count > 0)
+        {
+            var avg = held.Average();
+            var text = avg < 1 ? $"{avg * 60:0}" + L(lang, " دقیقه", " min") : $"{avg:0.#}" + L(lang, " ساعت", " h");
+            sb.AppendLine(L(lang, $"⏱ میانگین مدت معامله: {text}", $"⏱ Average time in a trade: {text}"));
+        }
+        var days = closed.GroupBy(s => s.CreatedUtc.DayOfWeek).Select(g => (Day: g.Key, R: g.Sum(s => s.ResultR!.Value))).OrderByDescending(x => x.R).ToList();
+        if (days.Count >= 2)
+        {
+            var fa = CultureInfo.GetCultureInfo("fa-IR").DateTimeFormat;
+            string Day(DayOfWeek d) => L(lang, fa.GetDayName(d), d.ToString());
+            sb.AppendLine(L(lang, $"👍 بهترین روز: {Day(days[0].Day)} ({R(days[0].R)})", $"👍 Best day: {Day(days[0].Day)} ({R(days[0].R)})"));
+            sb.AppendLine(L(lang, $"👎 ضعیف‌ترین روز: {Day(days[^1].Day)} ({R(days[^1].R)})", $"👎 Weakest day: {Day(days[^1].Day)} ({R(days[^1].R)})"));
+        }
+
+        // 115 by score, with a hint for the filter
+        var strong = closed.Where(s => s.Score >= 85).ToList();
+        var normal = closed.Where(s => s.Score < 85).ToList();
+        if (strong.Count > 0 && normal.Count > 0)
+        {
+            sb.AppendLine(L(lang, "\n<b>💪 قدرت سیگنال</b>", "\n<b>💪 Signal strength</b>"));
+            sb.AppendLine(Group(L(lang, "۸۵ و بالاتر", "85 and above"), strong, lang));
+            sb.AppendLine(Group(L(lang, "زیر ۸۵", "below 85"), normal, lang));
+            if (normal.Count >= 3 && normal.Sum(s => s.ResultR!.Value) < 0 && strong.Sum(s => s.ResultR!.Value) > 0 && u.MinScore < 85)
+                sb.AppendLine(L(lang, "💡 سیگنال‌های قوی برای شما بهتر بوده‌اند. در «🎯 فیلتر سیگنال» می‌توانید فقط ۸۵+ را بگیرید.",
+                                      "💡 Strong signals worked better for you. In «🎯 Signal filter» you can get only 85+."));
+        }
+        sb.Append(L(lang, "\n<i>فقط معاملاتی که «✅ گرفتم» زده‌اید حساب می‌شوند. این گذشته است، نه پیش‌بینی.</i>",
+                          "\n<i>Only trades you marked «✅ I took it» count. This is the past, not a forecast.</i>"));
         return sb.ToString();
     }
 

@@ -854,6 +854,7 @@ public sealed class SubscriberBot(
             "history" => History(lang),
             "record" => Score(lang),
             "journal" => MemberTools.JournalText(sub, signals.GetAll(), lang),
+            "breakdown" => MemberTools.BreakdownText(sub, signals.GetAll(), lang),
             "market" => MarketNowText(lang),
             "calendar" => CalendarText(lang),
             "leaders" => MemberTools.LeaderboardText(subs.All().Where(u => u.ChatId != AdminId), signals.GetAll(), DateTime.UtcNow.AddDays(-7), chatId, lang),
@@ -871,6 +872,10 @@ public sealed class SubscriberBot(
         if (item == "home") markup = MainMenu(lang, ai.Enabled);
         else if (item == "journal") markup = WithBack(LeadersButton(lang, ai.Enabled), lang);
         else if (item == "leaders") markup = WithBack(null, lang, "m:journal");
+        else if (item == "breakdown") markup = WithBack(JsonSerializer.Serialize(new
+        {
+            inline_keyboard = new[] { new[] { new { text = L(lang, "🎯 فیلتر سیگنال", "🎯 Signal filter"), callback_data = "us:filter" } } },
+        }), lang, "m:journal");
         else if (item is "history" or "history7" or "history30")
             markup = WithBack(JsonSerializer.Serialize(new
             {
@@ -917,7 +922,8 @@ public sealed class SubscriberBot(
 
     private static string LeadersButton(string lang, bool ai = false) => JsonSerializer.Serialize(new
     {
-        inline_keyboard = new[] { new[] { new { text = L(lang, "🏆 جدول هفته", "🏆 Weekly leaderboard"), callback_data = "m:leaders" } } }
+        inline_keyboard = new[] { new[] { new { text = L(lang, "🏆 جدول هفته", "🏆 Weekly leaderboard"), callback_data = "m:leaders" },
+                                          new { text = L(lang, "📊 تحلیل معاملات من", "📊 My breakdown"), callback_data = "m:breakdown" } } }
             .Concat(ai ? [new[] { new { text = L(lang, "🧠 نظر AI دربارهٔ معاملات من", "🧠 AI review of my trades"), callback_data = "ai:review" } }] : []).ToArray(),
     });
 

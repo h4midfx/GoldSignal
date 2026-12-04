@@ -348,3 +348,11 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **108** ⚙️ → «♻️ Reset to default settings» (asks first; language, time zone, lots, alerts and journal stay).
 - **109** `/admin/signals.csv`: every real signal with levels, result, took/skipped and 👍/👎 (link in the dashboard).
 - **110** ⚙️ switch «🇬🇧 London-open note»: 15 minutes before 07:00 UTC on weekdays (off by default).
+
+## Step 111–115 features (streaks and «📊 My breakdown»)
+
+- **111** «📒 My trades» shows the current win or loss streak and the best win streak (taken trades only; breakeven is ignored). A loss streak gets a calm "keep your risk the same" line.
+- **112** New button «📊 My breakdown» next to the leaderboard: results by session (Asia, London, London + New York, New York) by when the signal was sent.
+- **113** The same panel splits results by buy / sell and by market / limit orders.
+- **114** Average time in a trade, and the best and weakest weekday.
+- **115** Results for strong (85+) and other signals; if the weaker ones lost and the strong ones won, it suggests the «🎯 Signal filter» (with a button to it).
