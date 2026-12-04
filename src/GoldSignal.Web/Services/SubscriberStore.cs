@@ -219,6 +219,10 @@ public sealed class Subscriber
     public bool NewsSkip { get; set; }
     /// <summary>Phase 86: at most this many new signals a day (0 = no limit).</summary>
     public int MaxPerDay { get; set; }
+    /// <summary>Phase 102: "buy", "sell" or null (both).</summary>
+    public string? OnlySide { get; set; }
+    /// <summary>Phase 103: "market", "limit" or null (both).</summary>
+    public string? OnlyOrder { get; set; }
     /// <summary>Phase 96: the last loyalty milestone (days) the user was thanked for.</summary>
     public int LoyaltyDays { get; set; }
 

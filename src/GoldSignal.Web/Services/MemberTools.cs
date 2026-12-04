@@ -218,6 +218,8 @@ public static class MemberTools
     public static string? FilteredOut(Subscriber u, Signal signal, IEnumerable<Signal> all, IEnumerable<NewsEvent> events, DateTime nowUtc, DateTime dayStartUtc)
     {
         if (u.MinScore > 0 && signal.Score < u.MinScore) return "score";
+        if (u.OnlySide == "buy" && signal.Side != Side.Buy || u.OnlySide == "sell" && signal.Side != Side.Sell) return "side";
+        if (u.OnlyOrder == "market" && signal.OrderType != OrderType.Market || u.OnlyOrder == "limit" && signal.OrderType != OrderType.Limit) return "order";
         if (u.NewsSkip && events.Any(e => NewsFilter.IsHighImpactUsd(e) && Math.Abs((e.TimeUtc - nowUtc).TotalMinutes) <= 60)) return "news";
         if (u.MaxPerDay > 0 && all.Count(s => !s.IsDemo && s.Id != signal.Id && s.SentTo.Contains(u.ChatId) && s.CreatedUtc >= dayStartUtc) >= u.MaxPerDay) return "max";
         return null;
@@ -225,6 +227,8 @@ public static class MemberTools
 
     public static string FilterSummary(Subscriber u, string lang) =>
         (u.MinScore > 0 ? L(lang, $"امتیاز ≥{u.MinScore}", $"score ≥{u.MinScore}") : L(lang, "همهٔ سیگنال‌ها", "all signals")) +
+        (u.OnlySide == "buy" ? L(lang, "، فقط خرید", ", buy only") : u.OnlySide == "sell" ? L(lang, "، فقط فروش", ", sell only") : "") +
+        (u.OnlyOrder == "market" ? L(lang, "، فقط مارکت", ", market only") : u.OnlyOrder == "limit" ? L(lang, "، فقط لیمیت", ", limit only") : "") +
         (u.NewsSkip ? L(lang, "، بدون وقت خبر", ", not at news time") : "") +
         (u.MaxPerDay > 0 ? L(lang, $"، حداکثر {u.MaxPerDay} در روز", $", max {u.MaxPerDay} a day") : "");
 
@@ -345,7 +349,14 @@ public static class MemberTools
     /// </summary>
     public static string? ProgressNote(Signal s, double price)
     {
-        if (s.Status != SignalStatus.Active || s.IsDemo) return null;
+        if (s.IsDemo) return null;
+        if (s.Status == SignalStatus.Pending)
+        {
+            // Phase 101: a limit order: price within a quarter of the stop distance from the entry.
+            var risk = Math.Abs(s.Entry - s.StopLoss);
+            return !s.NearEntryNoted && risk > 0 && Math.Abs(price - s.Entry) <= 0.25 * risk ? "entry" : null;
+        }
+        if (s.Status != SignalStatus.Active) return null;
         double from, to;
         string key;
         if (s.TpHit == 0 && !s.NearTp1Noted) { from = s.Entry; to = s.Tp1; key = "tp1"; }
@@ -360,6 +371,9 @@ public static class MemberTools
     public static string ProgressText(Signal s, string note, string lang)
     {
         var head = $"⏳ #{s.Id} {Market(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")}";
+        if (note == "entry")
+            return L(lang, $"{head} LIMIT — <b>قیمت نزدیک ورود است</b> ({s.Entry.ToString("0.##", CultureInfo.InvariantCulture)}).\nاگر سفارش لیمیت را هنوز نگذاشته‌اید، همین حالا بگذارید (با SL {s.StopLoss.ToString("0.##", CultureInfo.InvariantCulture)}).",
+                           $"{head} LIMIT — <b>price is close to the entry</b> ({s.Entry.ToString("0.##", CultureInfo.InvariantCulture)}).\nIf you haven't placed the limit order yet, do it now (SL {s.StopLoss.ToString("0.##", CultureInfo.InvariantCulture)}).");
         return note == "tp1"
             ? L(lang, $"{head} — <b>نزدیک TP1</b> ({s.Tp1.ToString("0.##", CultureInfo.InvariantCulture)}).\nآماده باشید: وقتی TP1 خورد، نیمی را ببندید و حد ضرر را به نقطهٔ ورود ببرید (بریک‌ایون) تا معامله بی‌خطر شود.",
                       $"{head} — <b>close to TP1</b> ({s.Tp1.ToString("0.##", CultureInfo.InvariantCulture)}).\nGet ready: when TP1 hits, close half and move your stop to entry (breakeven) so the trade can't lose.")

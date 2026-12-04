@@ -105,10 +105,12 @@ public sealed class SignalWorker(
                 var changed = SignalTracker.Update(sig, marketCandles);
                 if (blackout is not null) changed |= SignalTracker.CancelPending(sig, now, "news");
                 // Phase 71: "almost at TP1" / "trail the stop" notes (once each) to the members who got the signal.
-                if (!changed && sig.Status == SignalStatus.Active && marketCandles.Count > 0
+                if (!changed && (sig.Status == SignalStatus.Active || (sig.Status == SignalStatus.Pending && now - sig.CreatedUtc > TimeSpan.FromMinutes(20))) && marketCandles.Count > 0
                     && MemberTools.ProgressNote(sig, marketCandles[^1].Close) is { } note)
                 {
-                    if (note == "tp1") sig.NearTp1Noted = true; else sig.NearTp3Noted = true;
+                    if (note == "entry") sig.NearEntryNoted = true;
+                    else if (note == "tp1") sig.NearTp1Noted = true;
+                    else sig.NearTp3Noted = true;
                     store.Update(sig);
                     await subscribers.SendProgressNoteAsync(sig, note, ct);
                 }

@@ -599,11 +599,15 @@ public sealed class SubscriberBot(
     private static string FilterPanelText(Subscriber u) => L(u.Lang,
         "🎯 <b>فیلتر سیگنال</b>\n\nفقط سیگنال‌هایی را بگیرید که می‌خواهید. سیگنالی که فیلتر شود برایتان نمی‌آید و <b>از اعتبارتان هم کم نمی‌شود</b>.\n\n" +
         "💪 <b>قدرت</b>: هر سیگنال امتیاز ستاپ دارد (حداقل ۷۰)؛ با ۸۰ یا ۸۵ فقط ستاپ‌های قوی‌تر می‌آیند، ولی کمتر.\n" +
+        "↕️ <b>جهت</b>: فقط خرید، فقط فروش یا هر دو.\n" +
+        "📋 <b>نوع سفارش</b>: فقط مارکت (ورود فوری) یا فقط لیمیت.\n" +
         "📰 <b>وقت خبر</b>: یک ساعت قبل و بعد از خبر مهم دالر سیگنال جدید نمی‌آید.\n" +
         "🔢 <b>حداکثر روزانه</b>: بیشتر از این تعداد سیگنال در روز نمی‌گیرید.\n\n" +
         $"حالا: <b>{MemberTools.FilterSummary(u, "fa")}</b>",
         "🎯 <b>Signal filter</b>\n\nGet only the signals you want. A filtered signal is not sent to you and <b>nothing is taken from your balance</b>.\n\n" +
         "💪 <b>Strength</b>: every signal has a setup score (at least 70); with 80 or 85 only stronger setups come, but fewer.\n" +
+        "↕️ <b>Direction</b>: buy only, sell only or both.\n" +
+        "📋 <b>Order type</b>: market only (enter now) or limit only.\n" +
         "📰 <b>News time</b>: no new signals in the hour before and after big USD news.\n" +
         "🔢 <b>Daily maximum</b>: you get no more than this many signals a day.\n\n" +
         $"Now: <b>{MemberTools.FilterSummary(u, "en")}</b>");
@@ -615,6 +619,18 @@ public sealed class SubscriberBot(
         var rows = new List<object[]>
         {
             MemberTools.ScoreChoices.Select(sc => (object)new { text = Mark(u.MinScore == sc) + (sc == 0 ? L(lang, "💪 همه", "💪 All") : $"💪 ≥{sc}"), callback_data = $"us:f:score:{sc}" }).ToArray(),
+            new object[]
+            {
+                new { text = Mark(u.OnlySide is null) + L(lang, "↕️ هر دو", "↕️ Both"), callback_data = "us:f:side:all" },
+                new { text = Mark(u.OnlySide == "buy") + L(lang, "🟢 فقط خرید", "🟢 Buy only"), callback_data = "us:f:side:buy" },
+                new { text = Mark(u.OnlySide == "sell") + L(lang, "🔴 فقط فروش", "🔴 Sell only"), callback_data = "us:f:side:sell" },
+            },
+            new object[]
+            {
+                new { text = Mark(u.OnlyOrder is null) + L(lang, "📋 هر نوع", "📋 Any order"), callback_data = "us:f:order:all" },
+                new { text = Mark(u.OnlyOrder == "market") + L(lang, "⚡ فقط مارکت", "⚡ Market only"), callback_data = "us:f:order:market" },
+                new { text = Mark(u.OnlyOrder == "limit") + L(lang, "⏳ فقط لیمیت", "⏳ Limit only"), callback_data = "us:f:order:limit" },
+            },
             new object[] { new { text = (u.NewsSkip ? "✅ " : "⛔ ") + L(lang, "📰 بدون سیگنال وقت خبر", "📰 No signals at news time"), callback_data = "us:f:news" } },
             MemberTools.MaxChoices.Select(mx => (object)new { text = Mark(u.MaxPerDay == mx) + (mx == 0 ? "🔢 ∞" : $"🔢 {mx}"), callback_data = $"us:f:max:{mx}" }).ToArray(),
         };
@@ -835,7 +851,8 @@ public sealed class SubscriberBot(
         else if (item is "market" or "calendar")
             markup = WithBack(JsonSerializer.Serialize(new
             {
-                inline_keyboard = new[] { new[] { new { text = L(lang, "🔄 تازه کردن", "🔄 Refresh"), callback_data = "m:" + item } } }
+                inline_keyboard = new[] { new[] { new { text = L(lang, "🔄 تازه کردن", "🔄 Refresh"), callback_data = "m:" + item },
+                                                  new { text = L(lang, "🔔 هشدار قیمت", "🔔 Price alert"), callback_data = "us:alerts" } } }
                     .Concat(ai.Enabled ? [new[] { new { text = L(lang, "🧠 تحلیل AI خبر مهم", "🧠 AI news analysis"), callback_data = "ai:news" } }] : []).ToArray(),
             }), lang);
         else if (item == "me" && myPage.LinkFor(chatId) is { } meLink && meLink.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
@@ -984,6 +1001,8 @@ public sealed class SubscriberBot(
                 [_, "score", var v] when int.TryParse(v, out var sc) && MemberTools.ScoreChoices.Contains(sc) => subs.Change(chatId, s => s.MinScore = sc),
                 [_, "max", var v] when int.TryParse(v, out var mx) && MemberTools.MaxChoices.Contains(mx) => subs.Change(chatId, s => s.MaxPerDay = mx),
                 [_, "news"] => subs.Change(chatId, s => s.NewsSkip = !s.NewsSkip),
+                [_, "side", var v] when v is "all" or "buy" or "sell" => subs.Change(chatId, s => s.OnlySide = v == "all" ? null : v),
+                [_, "order", var v] when v is "all" or "market" or "limit" => subs.Change(chatId, s => s.OnlyOrder = v == "all" ? null : v),
                 _ => before,
             } ?? before;
             await ShowAsync(chatId, FilterPanelText(filtered), WithBack(FilterButtons(filtered), filtered.Lang, "us:open"), ct);

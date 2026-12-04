@@ -332,3 +332,10 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **98** «❓ Help» → «❓ Common questions»: one-tap answers (TP1–TP3, limit orders, payment, lot size…).
 - **99** «❓ Help» → «🆕 What's new».
 - **100** Admin 📊 → «⏸ توقف / ادامهٔ سیگنال‌ها»: no new signals until turned on again (open ones are still followed; you are told once a day when a setup was skipped).
+
+## Step 101–104 features (near-entry note, direction and order filters, alert button)
+
+- **101** Limit signals: when price comes within a quarter of the stop distance from the entry (and the signal is over 20 minutes old), members get «price is close to the entry — place your limit order now». Once per signal; not for members who skipped it or turned TP reminders off.
+- **102** ⚙️ → «🎯 Signal filter»: buy only / sell only / both.
+- **103** Same panel: market orders only / limit orders only / any.
+- **104** «📊 Market now» has a «🔔 Price alert» button.
