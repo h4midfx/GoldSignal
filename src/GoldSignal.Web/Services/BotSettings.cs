@@ -37,6 +37,7 @@ public sealed class BotSettings
         public string? WalkForwardMonth { get; set; }
         public List<string>? BlockedGroups { get; set; }
         public Dictionary<string, double>? Strategy { get; set; }
+        public string? SalesReportWeek { get; set; }
     }
 
     private readonly string _path;
@@ -52,6 +53,7 @@ public sealed class BotSettings
     private string? _walkForwardMonth;
     private List<string> _blocked = [];
     private Dictionary<string, double> _strategy = [];
+    private string? _salesReportWeek;
     private readonly SignalSettings _defaults;
     private readonly SignalSettings _signals;
 
@@ -75,6 +77,7 @@ public sealed class BotSettings
         _signals = options.Value.Signals;
         _defaults = Copy(_signals); // appsettings values, for «↩️ back to default»
         _strategy = saved.Strategy ?? [];
+        _salesReportWeek = saved.SalesReportWeek;
         foreach (var (k, v) in _strategy) Apply(_signals, k, v);
         _minScore = saved.MinScore;
         _walkForwardMonth = saved.WalkForwardMonth;
@@ -106,6 +109,21 @@ public sealed class BotSettings
             _blocked.Remove(key);
             if (blocked) _blocked.Add(key);
             Save();
+        }
+    }
+
+    /// <summary>Phase 47: true once per week, on Monday from 09:00 bot time (for the sales report).</summary>
+    public bool TryClaimSalesReport(DateTime nowUtc)
+    {
+        var local = ToLocal(nowUtc);
+        if (local.DayOfWeek != DayOfWeek.Monday || local.Hour < 9) return false;
+        var week = local.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        lock (_lock)
+        {
+            if (_salesReportWeek == week) return false;
+            _salesReportWeek = week;
+            Save();
+            return true;
         }
     }
 
@@ -362,6 +380,7 @@ public sealed class BotSettings
             WalkForwardMonth = _walkForwardMonth,
             BlockedGroups = _blocked,
             Strategy = _strategy,
+            SalesReportWeek = _salesReportWeek,
         }, Json));
     }
 }

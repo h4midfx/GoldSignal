@@ -5,6 +5,18 @@ using Microsoft.Extensions.Options;
 namespace GoldSignal.Web.Services;
 
 /// <summary>Something a user can buy: a number of signals, or unlimited signals for some days (VIP).</summary>
+/// <summary>Phase 48: "tell me when gold reaches this price" (gold only, at most 3 per user, 30 days).</summary>
+public sealed class PriceAlert
+{
+    public double Price { get; set; }
+    /// <summary>true = alert when price goes up to it, false = when it falls to it.</summary>
+    public bool Above { get; set; }
+    public DateTime CreatedUtc { get; set; }
+
+    /// <summary>Did this 15-minute candle reach the price?</summary>
+    public bool HitBy(GoldSignal.Core.Candle c) => Above ? c.High >= Price : c.Low <= Price;
+}
+
 public sealed class SalesPackage
 {
     public string Id { get; set; } = "";
@@ -75,6 +87,13 @@ public sealed class SalesSettings
     public bool WeeklyBest { get; set; } = true;
     /// <summary>Phase 35: the evening "Tagesabschluss" for users with access (each can turn it off).</summary>
     public bool DailyClose { get; set; } = true;
+    /// <summary>Phase 51: the private members group (null = none), who may join ("vip" or "all" with signals left),
+    /// whether signals are posted there too, and a public community chat link (https://t.me/…).</summary>
+    public long? GroupChatId { get; set; }
+    public string GroupTitle { get; set; } = "";
+    public string GroupWho { get; set; } = "vip";
+    public bool GroupSignals { get; set; } = true;
+    public string CommunityLink { get; set; } = "";
     /// <summary>A short market summary every weekday morning for VIP members.</summary>
     public bool VipDaily { get; set; } = true;
     /// <summary>Most subscriber accounts connected at once (each costs a MetaApi fee).</summary>
@@ -152,6 +171,9 @@ public sealed class Subscriber
     public bool CryptoOff { get; set; }
     public bool MorningOff { get; set; }
     public bool PromosOff { get; set; }
+    public List<PriceAlert> Alerts { get; set; } = [];
+    /// <summary>When the user last got a members-group invite link (null = not in the group as far as the bot knows).</summary>
+    public DateTime? GroupLinkUtc { get; set; }
     /// <summary>Secret key of the user's private web page (/me/{key}); null = not made yet.</summary>
     public string? WebKey { get; set; }
 

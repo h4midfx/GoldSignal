@@ -215,6 +215,53 @@ public sealed class AutoTrader(
         }
     }
 
+    /// <summary>
+    /// Phase 46, the pure rule: before news, a position that is in profit by at least a quarter of the signal's risk
+    /// gets its stop moved to its own entry price (never loosened). Returns the new stop, or null to leave it.
+    /// </summary>
+    public static double? NewsStop(MetaApiPosition p, double signalRisk)
+    {
+        if (p.OpenPrice <= 0 || p.CurrentPrice <= 0 || signalRisk <= 0) return null;
+        var profit = p.Buy ? p.CurrentPrice - p.OpenPrice : p.OpenPrice - p.CurrentPrice;
+        if (profit < signalRisk * 0.25) return null;
+        var already = p.StopLoss > 0 && (p.Buy ? p.StopLoss >= p.OpenPrice - 1e-6 : p.StopLoss <= p.OpenPrice + 1e-6);
+        return already ? null : p.OpenPrice;
+    }
+
+    /// <summary>Phase 46: called ~15 minutes before big USD news for the open signals; tells the owner what was done.</summary>
+    public async Task ProtectBeforeNewsAsync(IEnumerable<Signal> open, string newsTitle, CancellationToken ct)
+    {
+        if (!api.IsConfigured) return;
+        var active = open.Where(s => s.Status == SignalStatus.Active && !s.IsDemo).ToList();
+        if (active.Count == 0) return;
+        foreach (var a in accounts.All().Where(a => a.State == "ready" && a.NewsProtect))
+        {
+            try
+            {
+                var mine = active.Where(s => a.Trades.Any(t => t.SignalId == s.Id && t.Volume > 0)).ToList();
+                if (mine.Count == 0) continue;
+                var moved = 0;
+                var positions = await api.PositionsAsync(a.MetaApiId, ct);
+                foreach (var s in mine)
+                    foreach (var p in positions.Where(p => IsTagOf(p.Comment, s.Id)))
+                    {
+                        if (NewsStop(p, Math.Abs(s.Entry - s.StopLoss)) is not { } stop) continue;
+                        var res = await api.TradeAsync(a.MetaApiId, new JsonObject
+                        {
+                            ["actionType"] = "POSITION_MODIFY", ["positionId"] = p.Id, ["stopLoss"] = stop, ["takeProfit"] = p.TakeProfit,
+                        }, ct);
+                        if (res.Ok) moved++;
+                        else log.LogWarning("News protection: could not move the stop of {Position} for {Chat}: {Code}", p.Id, a.ChatId, res.Code);
+                    }
+                if (moved > 0)
+                    await tg.SendToAsync(a.ChatId, L(Lang(a.ChatId),
+                        $"🛡 قبل از خبر «{System.Net.WebUtility.HtmlEncode(newsTitle)}»: حد ضرر {moved} پوزیشن در سود به نقطهٔ ورود برده شد (دیگر ضرر نمی‌کند).",
+                        $"🛡 Before the news «{System.Net.WebUtility.HtmlEncode(newsTitle)}»: the stop of {moved} position(s) in profit was moved to entry (no loss possible now)."), ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "News protection failed for {Chat}", a.ChatId); }
+        }
+    }
+
     private async Task FollowAsync(AutoAccount a, Signal s, CancellationToken ct)
     {
         var lang = Lang(a.ChatId);

@@ -53,6 +53,7 @@ builder.Services.AddSingleton<ShadowService>();
 builder.Services.AddSingleton<MarketShadowService>();
 builder.Services.AddSingleton<JournalAdmin>();
 builder.Services.AddSingleton<SupportDesk>();
+builder.Services.AddSingleton<MembersGroup>();
 builder.Services.AddSingleton<WalkForwardService>();
 builder.Services.AddHttpClient("metaapi", c => c.Timeout = TimeSpan.FromSeconds(60));
 builder.Services.AddSingleton(sp => new MetaApiClient(

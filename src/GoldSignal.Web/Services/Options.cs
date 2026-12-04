@@ -19,6 +19,12 @@ public sealed class AppOptions
     public List<string> ShadowSymbols { get; set; } = ["BTC/USD"];
     /// <summary>The address this bot is reachable at from the internet (e.g. https://gold.example.com); "" = local only, no subscriber pages.</summary>
     public string PublicUrl { get; set; } = "";
+    /// <summary>
+    /// Phase 49: an https "check-in" address from a free uptime monitor (e.g. healthchecks.io, set the period to
+    /// 15 minutes and the grace to 30). The bot opens it after every run; when the calls stop (PC off, crash, no
+    /// internet), the monitor tells you by e-mail or Telegram. Empty = off.
+    /// </summary>
+    public string HealthPingUrl { get; set; } = "";
     /// <summary>Send the nightly backup (zip) to your own Telegram chat, so it survives a dead PC or server.</summary>
     public bool BackupToTelegram { get; set; } = true;
     public string TelegramBotToken { get; set; } = "";

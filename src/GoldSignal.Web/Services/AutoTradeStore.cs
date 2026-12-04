@@ -51,6 +51,8 @@ public sealed class AutoAccount
 
     public bool CanTrade => State == "ready" && Enabled && (!IsReal || RealConfirmed);
     public string BtcSymbol { get; set; } = "BTCUSD";
+    /// <summary>Phase 46: before big USD news, move the stop of positions in profit to their entry (default on).</summary>
+    public bool NewsProtect { get; set; } = true;
     public string SymbolFor(string market) =>
         market.StartsWith("XAG", StringComparison.OrdinalIgnoreCase) ? SilverSymbol
         : market.StartsWith("BTC", StringComparison.OrdinalIgnoreCase) ? BtcSymbol

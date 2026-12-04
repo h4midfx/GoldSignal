@@ -28,6 +28,7 @@ public sealed class SubscriberBot(
     TronVerifier tron,
     SupportDesk support,
     NewsService news,
+    MembersGroup membersGroup,
     IOptions<AppOptions> options,
     ILogger<SubscriberBot> log)
 {
@@ -70,6 +71,8 @@ public sealed class SubscriberBot(
     private readonly Dictionary<long, string> _awaitingTx = [];
     // Tapped «📦 My lot size»: the next message is the account size and risk.
     private readonly HashSet<long> _awaitingLot = [];
+    private readonly HashSet<long> _awaitingAlert = [];
+    public const int MaxAlerts = 3;
     private readonly object _lock = new();
 
     private long AdminId => long.TryParse(options.Value.TelegramChatId, out var id) ? id : 0;
@@ -115,6 +118,23 @@ public sealed class SubscriberBot(
 
         var command = text.Split(' ', '@')[0].ToLowerInvariant();
         bool Is(string[] button) => button.Contains(text);
+        bool alertAnswer;
+        lock (_lock) alertAnswer = _awaitingAlert.Remove(chatId);
+        if (alertAnswer && !text.StartsWith('/') && !IsButton(text))
+        {
+            var current = market.Candles.Count > 0 ? market.Candles[^1].Close : 0;
+            var error = AddAlert(sub, text, current, DateTime.UtcNow, out var alert);
+            if (alert is not null) sub = subs.Change(chatId, s => s.Alerts.Add(alert)) ?? sub;
+            await tg.SendToAsync(chatId, error switch
+            {
+                null => L(sub.Lang, $"✅ هشدار ذخیره شد: {(alert!.Above ? "⬆️" : "⬇️")} {alert.Price.ToString("F2", CultureInfo.InvariantCulture)}",
+                                    $"✅ Alert saved: {(alert!.Above ? "⬆️" : "⬇️")} {alert.Price.ToString("F2", CultureInfo.InvariantCulture)}"),
+                "FAR" => L(sub.Lang, "❌ این قیمت خیلی دور از قیمت فعلی است (بیش از ۲۰٪). دوباره امتحان کنید.", "❌ That price is very far from the current price (over 20%). Try again."),
+                "MAX" => L(sub.Lang, $"❌ حداکثر {MaxAlerts} هشدار.", $"❌ At most {MaxAlerts} alerts."),
+                _ => L(sub.Lang, "❌ یک عدد بفرستید، مثلاً 3700", "❌ Send a number, e.g. 3700"),
+            }, ct, Kb(sub.Lang));
+            return;
+        }
         bool lotAnswer;
         lock (_lock) lotAnswer = _awaitingLot.Remove(chatId);
         if (lotAnswer && !text.StartsWith('/') && !IsButton(text))
@@ -199,7 +219,8 @@ public sealed class SubscriberBot(
     }
 
     /// <summary>The user's ⚙️ panel: language, crypto signals, evening report, morning summary, offers, strategy.</summary>
-    public static (string Text, string Markup) SettingsPanel(Subscriber u, string? liveCrypto, bool dailyCloseOn, bool morningOn)
+    public static (string Text, string Markup) SettingsPanel(Subscriber u, string? liveCrypto, bool dailyCloseOn, bool morningOn,
+        bool hasGroup = false, string community = "")
     {
         var lang = u.Lang;
         string On(bool on) => on ? L(lang, "روشن ✅", "on ✅") : L(lang, "خاموش ⛔", "off ⛔");
@@ -223,14 +244,64 @@ public sealed class SubscriberBot(
         if (morningOn) row.Add(new { text = (u.MorningOff ? "✅ " : "⛔ ") + L(lang, "خلاصهٔ صبح", "Morning summary"), callback_data = "us:morning" });
         if (row.Count > 0) rows.Add([.. row]);
         rows.Add([new { text = (u.PromosOff ? "✅ " : "⛔ ") + L(lang, "پیشنهادها", "Offers"), callback_data = "us:promos" }]);
+        if (hasGroup) rows.Add([new { text = L(lang, "👥 گروه اعضا", "👥 Members group"), callback_data = "us:group" }]);
+        if (community.Length > 0) rows.Add([new { text = L(lang, "💬 گروه گفتگو", "💬 Community chat"), url = community }]);
+        rows.Add([new { text = L(lang, $"🔔 هشدار قیمت ({u.Alerts.Count}/{MaxAlerts})", $"🔔 Price alerts ({u.Alerts.Count}/{MaxAlerts})"), callback_data = "us:alerts" }]);
         rows.Add([new { text = L(lang, "📘 استراتژی ما", "📘 Our strategy"), callback_data = "us:strategy" }, new { text = L(lang, "⏰ سیگنال بعدی", "⏰ Next signal"), callback_data = "us:next" }]);
         return (sb.ToString(), JsonSerializer.Serialize(new { inline_keyboard = rows }));
+    }
+
+    private async Task SendAlertsAsync(Subscriber sub, CancellationToken ct)
+    {
+        var lang = sub.Lang;
+        var sb = new StringBuilder(L(lang, "🔔 <b>هشدارهای قیمت طلا</b>\n", "🔔 <b>Gold price alerts</b>\n"));
+        if (sub.Alerts.Count == 0) sb.AppendLine(L(lang, "هیچ هشداری ندارید.", "You have no alerts."));
+        foreach (var a in sub.Alerts)
+            sb.AppendLine($"{(a.Above ? "⬆️" : "⬇️")} {a.Price.ToString("F2", CultureInfo.InvariantCulture)}");
+        sb.Append(L(lang, $"\nهر هشدار یک بار فرستاده می‌شود و بعد از ۳۰ روز پاک می‌شود (حداکثر {MaxAlerts}). این سیگنال نیست.",
+                          $"\nEach alert is sent once and removed after 30 days (at most {MaxAlerts}). This is not a signal."));
+        var rows = new List<object[]>();
+        if (sub.Alerts.Count < MaxAlerts) rows.Add([new { text = L(lang, "➕ هشدار جدید", "➕ New alert"), callback_data = "us:alertadd" }]);
+        if (sub.Alerts.Count > 0) rows.Add([new { text = L(lang, "🗑 پاک کردن همه", "🗑 Remove all"), callback_data = "us:alertclear" }]);
+        await tg.SendToAsync(sub.ChatId, sb.ToString(), ct, JsonSerializer.Serialize(new { inline_keyboard = rows }));
+    }
+
+    /// <summary>Phase 48: the user's answer with a price. Above or below is decided from the current price.</summary>
+    public static string? AddAlert(Subscriber s, string text, double current, DateTime nowUtc, out PriceAlert? alert)
+    {
+        alert = null;
+        if (!TelegramBot.TryPrice(text, out var price) || price <= 0) return "PRICE";
+        if (current > 0 && Math.Abs(price - current) / current > 0.2) return "FAR"; // a typo, most likely
+        if (s.Alerts.Count >= MaxAlerts) return "MAX";
+        alert = new PriceAlert { Price = Math.Round(price, 2), Above = price > current, CreatedUtc = nowUtc };
+        return null;
+    }
+
+    /// <summary>Phase 48, every run: alerts reached by the last closed candle are sent once and removed; old ones expire.</summary>
+    public async Task CheckPriceAlertsAsync(IReadOnlyList<Candle> candles, DateTime nowUtc, CancellationToken ct)
+    {
+        if (candles.Count == 0) return;
+        var last = candles[^1];
+        foreach (var u in subs.All().Where(u => u.Alerts.Count > 0 && !u.Blocked && !u.Gone))
+        {
+            var hit = u.Alerts.Where(a => a.CreatedUtc < last.TimeUtc.AddMinutes(15) && a.HitBy(last)).ToList();
+            var old = u.Alerts.Where(a => nowUtc - a.CreatedUtc > TimeSpan.FromDays(30)).ToList();
+            if (hit.Count == 0 && old.Count == 0) continue;
+            subs.Change(u.ChatId, s => s.Alerts.RemoveAll(a => hit.Any(h => h.Price == a.Price && h.CreatedUtc == a.CreatedUtc) || nowUtc - a.CreatedUtc > TimeSpan.FromDays(30)));
+            foreach (var a in hit)
+            {
+                await tg.SendToAsync(u.ChatId, L(u.Lang,
+                    $"🔔 <b>طلا به {a.Price.ToString("F2", CultureInfo.InvariantCulture)} رسید</b> (الان {last.Close.ToString("F2", CultureInfo.InvariantCulture)}).\nاین فقط هشدار قیمت است، نه سیگنال.",
+                    $"🔔 <b>Gold reached {a.Price.ToString("F2", CultureInfo.InvariantCulture)}</b> (now {last.Close.ToString("F2", CultureInfo.InvariantCulture)}).\nThis is only a price alert, not a signal."), ct, Kb(u.Lang));
+                await Task.Delay(50, ct);
+            }
+        }
     }
 
     private async Task SendSettingsAsync(Subscriber sub, CancellationToken ct)
     {
         var sales = subs.Sales;
-        var (text, markup) = SettingsPanel(sub, settings.LiveCrypto, sales.DailyClose, sales.VipDaily);
+        var (text, markup) = SettingsPanel(sub, settings.LiveCrypto, sales.DailyClose, sales.VipDaily, sales.GroupChatId is not null, sales.CommunityLink);
         await tg.SendToAsync(sub.ChatId, text, ct, markup);
     }
 
@@ -241,6 +312,24 @@ public sealed class SubscriberBot(
         {
             await tg.SendToAsync(chatId, SubscriberInfo.StrategyText(before.Lang, options.Value.Signals, settings.LiveCrypto), ct, Kb(before.Lang));
             return "";
+        }
+        if (what == "alerts") { await SendAlertsAsync(before, ct); return ""; }
+        if (what == "buy") { await SendShopAsync(chatId, ct); return ""; }
+        if (what == "group") { await tg.SendToAsync(chatId, await membersGroup.InviteAsync(before, ct), ct, Kb(before.Lang)); return ""; }
+        if (what == "alertadd")
+        {
+            if (before.Alerts.Count >= MaxAlerts) return L(before.Lang, $"حداکثر {MaxAlerts} هشدار", $"At most {MaxAlerts} alerts");
+            lock (_lock) _awaitingAlert.Add(chatId);
+            var price = market.Candles.Count > 0 ? market.Candles[^1].Close.ToString("F2", CultureInfo.InvariantCulture) : "?";
+            await tg.SendToAsync(chatId, L(before.Lang, $"🔔 قیمت طلا را بفرستید (الان حدود {price})؛ وقتی قیمت به آن رسید خبر می‌دهم:",
+                $"🔔 Send a gold price (now about {price}); I tell you when price reaches it:"), ct, JsonSerializer.Serialize(new { force_reply = true, input_field_placeholder = price }));
+            return "";
+        }
+        if (what == "alertclear")
+        {
+            subs.Change(chatId, s => s.Alerts.Clear());
+            await SendAlertsAsync(subs.Get(chatId)!, ct);
+            return L(before.Lang, "پاک شد", "Cleared");
         }
         if (what == "next")
         {
@@ -655,15 +744,25 @@ public sealed class SubscriberBot(
                 var days = Math.Max(1, (int)Math.Ceiling((until - nowUtc).TotalDays));
                 await tg.SendToAsync(u.ChatId, L(u.Lang,
                     $"⏰ <b>VIP شما {days} روز دیگر تمام می‌شود</b> ({settings.Date(until)}).\nبرای ادامه بدون وقفه: /buy",
-                    $"⏰ <b>Your VIP ends in {days} day(s)</b> ({settings.Date(until)}).\nRenew without a break: /buy"), ct, Kb(u.Lang));
+                    $"⏰ <b>Your VIP ends in {days} day(s)</b> ({settings.Date(until)}).\nRenew without a break: /buy"), ct, RenewButtons(u.Lang));
             }
             else if (until <= nowUtc && nowUtc - until < TimeSpan.FromDays(7) && u.VipEndedNoticeFor != until)
             {
                 subs.Change(u.ChatId, s => s.VipEndedNoticeFor = until);
                 await tg.SendToAsync(u.ChatId, L(u.Lang, "👑 <b>VIP شما تمام شد.</b>\n", "👑 <b>Your VIP has ended.</b>\n") + AccessLine(subs.Get(u.ChatId)!) +
-                                               L(u.Lang, "\nتمدید: /buy", "\nRenew: /buy"), ct, Kb(u.Lang));
+                                               L(u.Lang, "\nتمدید: /buy", "\nRenew: /buy"), ct, RenewButtons(u.Lang));
             }
         }
+    }
+
+    /// <summary>Phase 50: one tap to renew — straight to the invoice of the shortest VIP package, or the shop.</summary>
+    public string RenewButtons(string lang)
+    {
+        var vip = subs.Sales.Packages.Where(p => p.Days > 0 && p.Stars > 0).OrderBy(p => p.Days).FirstOrDefault();
+        var row = new List<object>();
+        if (vip is not null) row.Add(new { text = L(lang, $"👑 تمدید {vip.Days} روز — ⭐ {vip.Stars}", $"👑 Renew {vip.Days} days — ⭐ {vip.Stars}"), callback_data = $"buy:stars:{vip.Id}" });
+        row.Add(new { text = L(lang, "💎 همهٔ بسته‌ها", "💎 All packages"), callback_data = "us:buy" });
+        return JsonSerializer.Serialize(new { inline_keyboard = new[] { row.ToArray() } });
     }
 
     private static bool Switch(string word, bool current) => word.ToLowerInvariant() switch
@@ -1306,6 +1405,13 @@ public sealed class SubscriberBot(
     }
 
     /// <summary>👑 → «📈 فعالیت کاربران»: summary and users who may leave, with gift buttons.</summary>
+    /// <summary>Phase 47: the weekly sales report text.</summary>
+    public string SalesWeekText(DateTime nowUtc)
+    {
+        var users = subs.All().Where(u => u.ChatId != AdminId).ToList();
+        return SalesReport.Text(subs.Payments(), users, subs.Sales.Packages, nowUtc, users.Count(u => UserActivity.Risk(u, nowUtc) is not null));
+    }
+
     public (string Text, string Markup) ActivityView()
     {
         var now = DateTime.UtcNow;

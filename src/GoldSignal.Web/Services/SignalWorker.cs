@@ -75,12 +75,16 @@ public sealed class SignalWorker(
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { log.LogWarning(ex, "Could not zip the backup"); }
             }
             await subscribers.SendRemindersAsync(now, ct);
+            try { await services.GetRequiredService<MembersGroup>().CleanupAsync(now, ct); } // Phase 51: access ended → out of the group
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Members group cleanup failed"); }
             var events = await news.GetEventsAsync(ct);
             IReadOnlyList<Candle> candles;
             try { candles = await provider.GetM15Async(1500, ct); }
             finally { await SendPriceNoticesAsync(ct); }
             await CheckHealthAsync(now, IsStale(candles, now) ? "STALE" : null, ct);
             shadow.Record(candles); // the shadow strategy is only recorded, never sent
+            try { await subscribers.CheckPriceAlertsAsync(candles, now, ct); } // Phase 48
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Price alerts failed"); }
             var blackout = NewsFilter.ActiveBlackout(events, now, settings.NewsBlackoutBeforeMinutes, settings.NewsBlackoutAfterMinutes);
 
             // Other markets (silver…): their own prices; a failure there never stops gold.
@@ -120,6 +124,7 @@ public sealed class SignalWorker(
                     $"از {botSettings.Time(e.TimeUtc.AddMinutes(-settings.NewsBlackoutBeforeMinutes))} تا {botSettings.Time(e.TimeUtc.AddMinutes(settings.NewsBlackoutAfterMinutes))} سیگنال جدید داده نمی‌شود." +
                     (open ? "\n⚠️ یک معاملهٔ باز دارید — قیمت ممکن است تند حرکت کند. حد ضرر را چک کنید." : ""), ct);
                 await subscribers.WarnOpenTradesAsync(store.GetOpen(), e.Title, (int)Math.Ceiling((e.TimeUtc - now).TotalMinutes), ct);
+                await AutoTradeAsync(() => autoTrader.ProtectBeforeNewsAsync(store.GetOpen(), e.Title, ct)); // Phase 46
             }
             _newsReminded.RemoveWhere(k => DateTime.Parse(k.Split('|')[0], null, System.Globalization.DateTimeStyles.RoundtripKind) < now.AddHours(-2));
 
@@ -157,8 +162,12 @@ public sealed class SignalWorker(
             state.LastRunUtc = now;
             state.LastError = null;
             state.Risk = reports.Risk(now);
+            await PingHealthAsync(ct); // Phase 49: "I am alive" for the outside monitor
 
             // After the state is fresh: win-back messages and the VIP morning summary (never stop the loop).
+            // Phase 47: Monday morning, the weekly sales report for the admin.
+            if (!provider.IsDemo && botSettings.TryClaimSalesReport(now)) await telegram.SendTextAsync(subscribers.SalesWeekText(now), ct);
+
             // Once a month (first run of a new month, on weekends too): the walk-forward check of the minimum score.
             if (!provider.IsDemo && botSettings.TryClaimWalkForward(now)) walkForward.Start();
 
@@ -248,6 +257,20 @@ public sealed class SignalWorker(
     {
         try { await work(); }
         catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Auto trade step failed"); }
+    }
+
+    /// <summary>Phase 49: opens HealthPingUrl (https only). A failure is only logged.</summary>
+    private async Task PingHealthAsync(CancellationToken ct)
+    {
+        var url = options.Value.HealthPingUrl;
+        if (string.IsNullOrWhiteSpace(url) || !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) return;
+        try
+        {
+            using var http = services.GetRequiredService<IHttpClientFactory>().CreateClient("telegram");
+            using var res = await http.GetAsync(url, ct);
+            if (!res.IsSuccessStatusCode) log.LogWarning("Health ping answered {Status}", (int)res.StatusCode);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) { log.LogInformation("Health ping failed: {Message}", ex.Message); }
     }
 
     /// <summary>Phase 36: tells the admin when prices switch to the backup source and back.</summary>

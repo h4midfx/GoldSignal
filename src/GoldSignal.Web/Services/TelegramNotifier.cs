@@ -43,6 +43,7 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
     public async Task SendNewSignalAsync(Signal s, CancellationToken ct)
     {
         await SendAsync(NewSignalText(s, forChannel: false), ct, JournalButtons(s.Id));
+        if (GroupChat is { } group && !s.IsDemo) await SendAsync(NewSignalText(s, forChannel: true), ct, chatId: group); // Phase 51: paying members see it all
         if (!HasChannel || s.IsDemo && ChannelTeaser) return;
         await SendAsync((ChannelTeaser ? TeaserText(s, await BotUsernameAsync(ct), subs.Sales.TrialSignals) : NewSignalText(s, forChannel: true))
                         + ProofLine(s, options.Value.PublicUrl), ct, chatId: options.Value.TelegramChannelId);
@@ -201,6 +202,7 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         // In your own chat: a button to save your own close price, until you have.
         await SendAsync(message, ct, s.Taken != false && s.MyResultR is null && !s.IsDemo && s.Status is SignalStatus.Active or SignalStatus.Closed
             ? CloseButton(s.Id) : null);
+        if (GroupChat is { } group && !s.IsDemo) await SendAsync(message, ct, chatId: group);
         if (!HasChannel) return;
         if (!ChannelTeaser) await SendAsync(message, ct, chatId: options.Value.TelegramChannelId);
         else if (!s.IsDemo) await SendAsync(TeaserUpdate(s, text, await BotUsernameAsync(ct)), ct, chatId: options.Value.TelegramChannelId);
@@ -242,9 +244,13 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
     {
         if (!IsConfigured || png.Length == 0) return;
         await SendPhotoToAsync(options.Value.TelegramChatId, png, caption, ct);
+        if (GroupChat is { } group) await SendPhotoToAsync(group, png, caption, ct);
         // The chart shows the entry zone, so in teaser mode it stays with members.
         if (HasChannel && !ChannelTeaser) await SendPhotoToAsync(options.Value.TelegramChannelId, png, caption, ct);
     }
+
+    /// <summary>Phase 51: the members group's chat id when it should get signals, else null.</summary>
+    private string? GroupChat => IsConfigured && subs.Sales is { GroupChatId: { } g, GroupSignals: true } ? g.ToString(CultureInfo.InvariantCulture) : null;
 
     /// <summary>Phase 34: true when the weekly best-signal post should go to the public channel.</summary>
     public bool WeeklyBestOn => HasChannel && subs.Sales.WeeklyBest;

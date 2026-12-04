@@ -133,6 +133,10 @@ public sealed class AutoTradeBot(
                 accounts.Change(chatId, a => a.Enabled = data == "at:on");
                 await ShowPanelAsync(chatId, ct);
                 return data == "at:on" ? "▶️" : "⏸";
+            case "news" when account is not null:
+                accounts.Change(chatId, a => a.NewsProtect = !a.NewsProtect);
+                await ShowPanelAsync(chatId, ct);
+                return "🛡";
             case "risk" when account is not null:
                 await AskAsync(chatId, new Pending("risk"), L(lang, $"ریسک هر سیگنال به درصد حساب؟ (الان {account.RiskPercent}٪، پیشنهاد ۰٫۲۵ تا ۱)", $"Risk per signal in % of the account? (now {account.RiskPercent}%, suggested 0.25–1)"), "0.5", ct);
                 return "";
@@ -251,6 +255,7 @@ public sealed class AutoTradeBot(
             {
                 rows.Add([a.Enabled ? Btn("⏸ خاموش کن", "⏸ Turn off", "at:off") : Btn("▶️ روشن کن", "▶️ Turn on", "at:on"), Btn("⚖️ ریسک", "⚖️ Risk", "at:risk")]);
                 rows.Add([Btn("🟡 نماد طلا", "🟡 Gold symbol", "at:gsym"), Btn("⚪ نقره", "⚪ Silver", "at:ssym"), Btn("₿ BTC", "₿ BTC", "at:bsym")]);
+                rows.Add([a.NewsProtect ? Btn("🛡 محافظت قبل از خبر: روشن", "🛡 News protection: on", "at:news") : Btn("🛡 محافظت قبل از خبر: خاموش", "🛡 News protection: off", "at:news")]);
                 rows.Add(a.Trades.Count > 0
                     ? [Btn("📊 نتیجهٔ معامله‌ها", "📊 Trade results", "at:results"), Btn("🏦 قوانین پراپ", "🏦 Prop rules", "pf:panel")]
                     : [Btn("🏦 قوانین پراپ", "🏦 Prop rules", "pf:panel")]);

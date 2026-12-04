@@ -26,6 +26,7 @@ public sealed class TelegramBot(
     MarketShadowService marketShadow,
     WalkForwardService walkForward,
     SupportDesk support,
+    MembersGroup membersGroup,
     AutoTradeBot autoBot,
     PropBot propBot,
     UptimeService uptime,
@@ -145,6 +146,11 @@ public sealed class TelegramBot(
                     if (update.TryGetProperty("callback_query", out var cb))
                     {
                         await HandleButtonAsync(http, baseUrl, cb, ct);
+                        continue;
+                    }
+                    if (update.TryGetProperty("my_chat_member", out var member))
+                    {
+                        await membersGroup.OnMyChatMemberAsync(member, ct); // Phase 51: bot added to a group
                         continue;
                     }
                     if (update.TryGetProperty("pre_checkout_query", out var checkout))
@@ -298,6 +304,7 @@ public sealed class TelegramBot(
         ["/refund"] = ("↩️ شناسهٔ پرداخت Stars برای برگرداندن؟", "charge id"),
         ["/promo add"] = ("🏷 کد جدید: <code>GOLD5 5 100</code> (کد، سیگنال یا 7d، تعداد نفر)", "GOLD5 5 100"),
         ["/promo del"] = ("🗑 کدام کد پاک شود؟", "GOLD5"),
+        ["/group community"] = ("💬 لینک گروه گفتگوی عمومی (https://t.me/…):", "https://t.me/your_group"),
         ["/sales prizes"] = ("🏆 جایزهٔ نفر اول، دوم، سوم… (سیگنال رایگان) را بفرستید، مثلاً <code>10 5 3</code>:", "10 5 3"),
         ["/sales"] = ("✏️ چه چیزی تغییر کند؟ مثلاً <code>trial 5</code>، <code>on</code>، <code>off</code>، <code>wallet آدرس</code>، <code>support @name</code>، <code>referral 3</code>، <code>teaser on</code>", "trial 5"),
         ["/offset broker"] = ("💱 قیمت فعلی طلا روی چارت بروکر شما؟ (مثلاً 3667.20)", "3667.20"),
@@ -367,7 +374,8 @@ public sealed class TelegramBot(
         inline_keyboard = new[]
         {
             new[] { B("👥 کاربران", "cmd:/users"), B("📈 فعالیت و در خطر رفتن", "cmd:/activity"), B("💳 پرداخت‌ها", "cmd:/payments") },
-            new[] { B("💬 پیام‌های پشتیبانی", "cmd:/tickets") },
+            new[] { B("💬 پیام‌های پشتیبانی", "cmd:/tickets"), B("📊 گزارش فروش هفته", "cmd:/salesweek") },
+            new[] { B("👥 گروه تلگرام", "cmd:/group") },
             new[] { B("⚙️ تنظیمات فروش", "cmd:/sales"), B("✏️ تغییر تنظیمات", "ask:/sales") },
             new[] { B("🎁 هدیه / دسترسی رایگان", "ask:/give"), B("➖ کم کردن سیگنال", "ask:/take") },
             new[] { B("⛔ بلاک", "ask:/block"), B("✅ آزاد کردن", "ask:/unblock") },
@@ -490,6 +498,8 @@ public sealed class TelegramBot(
             ("/backup", _) => ("💾 پشتیبان کامل را می‌سازم و می‌فرستم…", Keyboard),
             ("/activity", _) => subscribers.ActivityView(),
             ("/tickets", _) => support.Inbox(settings),
+            ("/group", _) => membersGroup.Command(t),
+            ("/salesweek", _) => (subscribers.SalesWeekText(DateTime.UtcNow), Keyboard),
             ("/journal", _) => JournalCommand(t),
             ("/report", _) or (_, BtnReport) => (reports.DailyReport(DateTime.UtcNow), Keyboard),
             ("/backtest", _) or (_, BtnBacktest) => (BacktestCommand(t), Keyboard),

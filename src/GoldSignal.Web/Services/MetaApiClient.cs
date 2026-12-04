@@ -11,7 +11,8 @@ public sealed record MetaApiResult(bool Ok, string Code, string Message, string?
 public sealed record MetaApiAccountInfo(string Broker, string Currency, double Balance, double Equity, bool IsReal, string Name);
 public sealed record MetaApiSpec(double TickSize, double MinVolume, double MaxVolume, double VolumeStep, int Digits, double ContractSize);
 public sealed record MetaApiPrice(double Bid, double Ask, double LossTickValue);
-public sealed record MetaApiPosition(string Id, string Symbol, bool Buy, double Volume, double StopLoss, double TakeProfit, string Comment);
+public sealed record MetaApiPosition(string Id, string Symbol, bool Buy, double Volume, double StopLoss, double TakeProfit, string Comment,
+    double OpenPrice = 0, double CurrentPrice = 0);
 public sealed record MetaApiOrder(string Id, string Symbol, string Type, string Comment);
 
 /// <summary>
@@ -156,7 +157,7 @@ public sealed class MetaApiClient(HttpClient http, IOptions<AppOptions> options,
         if (await GetNodeAsync($"{Client}{id}/positions", ct) is JsonArray a)
             foreach (var p in a.OfType<JsonObject>())
                 list.Add(new MetaApiPosition(Str(p, "id") ?? "", Str(p, "symbol") ?? "", Str(p, "type") == "POSITION_TYPE_BUY",
-                    Num(p, "volume"), Num(p, "stopLoss"), Num(p, "takeProfit"), Str(p, "comment") ?? ""));
+                    Num(p, "volume"), Num(p, "stopLoss"), Num(p, "takeProfit"), Str(p, "comment") ?? "", Num(p, "openPrice"), Num(p, "currentPrice")));
         return list;
     }
 
