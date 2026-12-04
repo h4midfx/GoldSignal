@@ -376,6 +376,8 @@ public sealed class SubscriberBot(
             new { text = (u.WeeklyOff ? "✅ " : "⛔ ") + L(lang, "گزارش هفتگی", "Weekly report"), callback_data = "us:weekly" },
         ]);
         rows.Add([new { text = (u.SessionPing ? "⛔ " : "✅ ") + L(lang, "🇬🇧 خبر باز شدن لندن", "🇬🇧 London-open note"), callback_data = "us:session" }]);
+        rows.Add([new { text = u.MonthlyGoalR > 0 ? L(lang, $"🎯 هدف ماه: +{u.MonthlyGoalR}R (بزنید تا عوض شود)", $"🎯 Monthly goal: +{u.MonthlyGoalR}R (tap to change)")
+                                                   : L(lang, "🎯 هدف ماه: خاموش (بزنید)", "🎯 Monthly goal: off (tap)"), callback_data = "us:goal" }]);
         if (hasGroup) rows.Add([new { text = L(lang, "👥 گروه اعضا", "👥 Members group"), callback_data = "us:group" }]);
         if (community.Length > 0) rows.Add([new { text = L(lang, "💬 گروه گفتگو", "💬 Community chat"), url = community }]);
         rows.Add([new { text = L(lang, $"🔔 هشدار قیمت ({u.Alerts.Count}/{MaxAlerts})", $"🔔 Price alerts ({u.Alerts.Count}/{MaxAlerts})"), callback_data = "us:alerts" }]);
@@ -859,7 +861,7 @@ public sealed class SubscriberBot(
             "journal" => MemberTools.JournalText(sub, signals.GetAll(), lang),
             "breakdown" => MemberTools.BreakdownText(sub, signals.GetAll(), lang),
             "market" => MarketNowText(lang),
-            "open" => MemberTools.OpenSignalsText(signals.GetOpen(), market.Candles.Count > 0 ? market.Candles[^1].Close : null, chatId, chatId == AdminId, lang),
+            "open" => MemberTools.OpenSignalsText(signals.GetOpen(), market.Candles.Count > 0 ? market.Candles[^1].Close : null, chatId, chatId == AdminId, lang, sub),
             "calendar" => CalendarText(lang),
             "leaders" => MemberTools.LeaderboardText(subs.All().Where(u => u.ChatId != AdminId), signals.GetAll(), DateTime.UtcNow.AddDays(-7), chatId, lang),
             "invite" => await InviteAsync(sub, ct),
@@ -1130,6 +1132,7 @@ public sealed class SubscriberBot(
                 case "photo": s.PhotoOff = !s.PhotoOff; break;
                 case "weekly": s.WeeklyOff = !s.WeeklyOff; break;
                 case "session": s.SessionPing = !s.SessionPing; break;
+                case "goal": s.MonthlyGoalR = MemberTools.NextGoal(s.MonthlyGoalR); break;
                 case "resetyes": MemberTools.ResetSettings(s); break;
             }
         });

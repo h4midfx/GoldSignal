@@ -367,3 +367,11 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **118** The daily admin report shows how often the Telegram connection dropped and was retried, and warns if calls failed even after 3 retries.
 - **119** «📊 My breakdown» adds results for the last three months.
 - **120** «🆕 What's new» lists open signals, my breakdown and streaks.
+
+## Step 121–125 features (monthly goal, your size in open signals, expiry)
+
+- **121** ⚙️ «🎯 Monthly goal»: tap to cycle off → +5R → +10R → +20R. «📒 My trades» shows the month so far with a bar, e.g. `+6R of +10R ▰▰▰▰▰▰▱▱▱▱ 60%`. Reset settings turns it off.
+- **122** The monthly report shows how far the member got toward the goal.
+- **123** «📌 Open signals» shows the member's own lot size and money at risk for limit signals still waiting (when a lot size is set).
+- **124** Waiting limit signals show how long until they are cancelled if not filled.
+- **125** «🆕 What's new» mentions the monthly goal.

@@ -227,6 +227,8 @@ public sealed class Subscriber
     public string? LastMonthlyFor { get; set; }
     /// <summary>Phase 110: a note 15 minutes before London opens (off unless the user turns it on).</summary>
     public bool SessionPing { get; set; }
+    /// <summary>Phase 121: the member's own monthly target in R (0 = off).</summary>
+    public int MonthlyGoalR { get; set; }
     public string? LastSessionPingFor { get; set; }
     /// <summary>Phase 96: the last loyalty milestone (days) the user was thanked for.</summary>
     public int LoyaltyDays { get; set; }

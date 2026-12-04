@@ -33,7 +33,7 @@ public static class MemberTools
     private static string R(double v) => v.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture) + "R";
 
     /// <summary>The user's own results: only the signals they marked «✅ I took it» count.</summary>
-    public static string JournalText(Subscriber u, IReadOnlyList<Signal> all, string lang)
+    public static string JournalText(Subscriber u, IReadOnlyList<Signal> all, string lang, DateTime? nowUtc = null)
     {
         var mine = all.Where(s => !s.IsDemo && (u.Journal.ContainsKey(s.Id) || s.SentTo.Contains(u.ChatId))).ToList();
         var taken = mine.Where(s => u.Journal.TryGetValue(s.Id, out var t) && t).OrderByDescending(s => s.Id).ToList();
@@ -73,6 +73,9 @@ public static class MemberTools
                 ? L(lang, curWin ? $"🔥 {cur} برد پشت سر هم (بهترین: {best})" : $"🧊 {cur} باخت پشت سر هم — آرام بمانید، ریسک را کم نکنید و زیاد هم نکنید (بهترین برد پیاپی: {best})",
                           curWin ? $"🔥 {cur} wins in a row (best: {best})" : $"🧊 {cur} losses in a row — stay calm, keep your risk the same (best win streak: {best})")
                 : L(lang, $"🔥 بهترین برد پیاپی: {best}", $"🔥 Best win streak: {best}"));
+        var now = nowUtc ?? DateTime.UtcNow;
+        var monthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
+        if (GoalLine(u, all, monthStart, monthStart.AddMonths(1), lang) is { } goal) sb.AppendLine(goal);
         var received = mine.Count(s => s.SentTo.Contains(u.ChatId));
         if (received > 0)
         {
@@ -113,8 +116,9 @@ public static class MemberTools
     // ---------------------------------------------------------------- Phase 117: open signals now
 
     /// <summary>The bot's open signals this member received (the admin sees all), with where price is now.</summary>
-    public static string OpenSignalsText(IEnumerable<Signal> open, double? price, long chatId, bool admin, string lang)
+    public static string OpenSignalsText(IEnumerable<Signal> open, double? price, long chatId, bool admin, string lang, Subscriber? u = null, DateTime? nowUtc = null)
     {
+        var nowTime = nowUtc ?? DateTime.UtcNow;
         static string P(double v) => v.ToString("0.##", CultureInfo.InvariantCulture);
         var all = open.Where(s => !s.IsDemo && s.IsOpen).OrderBy(s => s.Id).ToList();
         var mine = all.Where(s => admin || s.SentTo.Contains(chatId)).ToList();
@@ -134,6 +138,15 @@ public static class MemberTools
             var risk = Math.Abs(s.Entry - s.StopLoss);
             sb.AppendLine($"\n<b>#{s.Id} {Market(s)} {(s.Side == Side.Buy ? "🟢 BUY" : "🔴 SELL")}{(s.OrderType == OrderType.Limit ? " LIMIT" : "")}</b>");
             sb.AppendLine($"Entry {P(s.Entry)} · SL {P(s.StopLoss)} · TP1 {P(s.Tp1)}");
+            if (u is not null && s.Status == SignalStatus.Pending && SubscriberBot.PersonalLots(u, s) is { Lots: { } lots, Risk: { } money })   // Phase 123
+                sb.AppendLine(L(lang, $"📦 حجم شما: <b>{lots.ToString("0.##", CultureInfo.InvariantCulture)} لات</b> (ریسک {money.ToString("0.##", CultureInfo.InvariantCulture)}$)",
+                                      $"📦 Your size: <b>{lots.ToString("0.##", CultureInfo.InvariantCulture)} lots</b> (risk ${money.ToString("0.##", CultureInfo.InvariantCulture)})"));
+            if (s.Status == SignalStatus.Pending && s.ExpiresUtc is { } exp && exp > nowTime)   // Phase 124
+            {
+                var left = exp - nowTime;
+                var t = left.TotalHours >= 1 ? $"{(int)left.TotalHours}" + L(lang, " ساعت ", "h ") + $"{left.Minutes}" + L(lang, " دقیقه", "m") : $"{Math.Max(1, left.Minutes)}" + L(lang, " دقیقه", "m");
+                sb.AppendLine(L(lang, $"⌛ اگر فعال نشود، {t} دیگر لغو می‌شود", $"⌛ Cancelled in {t} if not filled"));
+            }
             if (price is not { } p) continue;
             if (s.Status == SignalStatus.Pending)
                 sb.AppendLine(L(lang, $"⏳ منتظر ورود — {P(Math.Abs(p - s.Entry))} فاصله تا ورود", $"⏳ Waiting for entry — {P(Math.Abs(p - s.Entry))} away"));
@@ -287,6 +300,33 @@ public static class MemberTools
         s.QuietFrom = s.QuietTo = null;
         s.MinScore = s.MaxPerDay = 0;
         s.OnlySide = s.OnlyOrder = null;
+        s.MonthlyGoalR = 0;
+    }
+
+    // ---------------------------------------------------------------- Phases 121–122: monthly goal
+
+    public static readonly int[] GoalChoices = [0, 5, 10, 20];
+
+    /// <summary>The next choice when the goal button is tapped (0 → 5 → 10 → 20 → 0).</summary>
+    public static int NextGoal(int goal) => GoalChoices[(Array.IndexOf(GoalChoices, goal) + 1) % GoalChoices.Length];
+
+    /// <summary>A 10-cell bar: ▰▰▰▱▱▱▱▱▱▱.</summary>
+    public static string Bar(double part)
+    {
+        var full = (int)Math.Round(Math.Clamp(part, 0, 1) * 10);
+        return new string('▰', full) + new string('▱', 10 - full);
+    }
+
+    /// <summary>Taken trades closed in [from, to) against the goal, or null when no goal is set.</summary>
+    public static string? GoalLine(Subscriber u, IReadOnlyList<Signal> all, DateTime fromUtc, DateTime toUtc, string lang)
+    {
+        if (u.MonthlyGoalR <= 0) return null;
+        var r = all.Where(s => !s.IsDemo && u.Journal.TryGetValue(s.Id, out var t) && t && s.Status == SignalStatus.Closed && s.ResultR is not null
+                               && (s.TradeClosedUtc ?? s.CreatedUtc) >= fromUtc && (s.TradeClosedUtc ?? s.CreatedUtc) < toUtc).Sum(s => s.ResultR!.Value);
+        var pct = (int)Math.Round(100 * Math.Max(r, 0) / u.MonthlyGoalR);
+        var done = r >= u.MonthlyGoalR;
+        return L(lang, $"🎯 هدف ماه: {R(r)} از +{u.MonthlyGoalR}R {Bar(r / u.MonthlyGoalR)} {pct}٪" + (done ? " ✅ رسیدید!" : ""),
+                       $"🎯 Monthly goal: {R(r)} of +{u.MonthlyGoalR}R {Bar(r / u.MonthlyGoalR)} {pct}%" + (done ? " ✅ reached!" : ""));
     }
 
     // ---------------------------------------------------------------- Phase 98: FAQ
@@ -330,7 +370,8 @@ public static class MemberTools
         "👍👎 نظر دادن به سیگنال‌ها\n" +
         "📌 «سیگنال‌های باز»: هر سیگنال باز الان چند R است\n" +
         "📊 «تحلیل معاملات من»: بهترین سشن، روز و ماه شما\n" +
-        "🔥 برد و باخت پشت سر هم در «معاملات من»";
+        "🔥 برد و باخت پشت سر هم در «معاملات من»\n" +
+        "🎯 هدف ماهانه (در ⚙️ تنظیمات) با نوار پیشرفت";
 
     public const string WhatsNewEn =
         "🆕 <b>What's new</b>\n\n" +
@@ -344,7 +385,8 @@ public static class MemberTools
         "👍👎 Rate the signals\n" +
         "📌 «Open signals»: how many R each open signal is right now\n" +
         "📊 «My breakdown»: your best session, day and month\n" +
-        "🔥 Win and loss streaks in «My trades»";
+        "🔥 Win and loss streaks in «My trades»\n" +
+        "🎯 A monthly goal (in ⚙️ Settings) with a progress bar";
 
     // ---------------------------------------------------------------- Phase 96: loyalty
 
@@ -463,6 +505,7 @@ public static class MemberTools
             sb.AppendLine(L(lang, $"💵 با ریسک {u.RiskPercent:0.##}٪ ≈ <b>{money} دالر</b>", $"💵 At {u.RiskPercent:0.##}% risk ≈ <b>${money}</b>"));
         }
         if (place > 0 && !month) sb.AppendLine(L(lang, $"🏆 رتبهٔ شما در جدول هفته: <b>{place}</b> از {rank.Count}", $"🏆 Your place on the weekly board: <b>{place}</b> of {rank.Count}"));
+        if (month && GoalLine(u, all, fromUtc, fromUtc.AddMonths(1), lang) is { } goalLine) sb.AppendLine(goalLine);
         if (month && place > 0) sb.AppendLine(L(lang, $"🏆 رتبهٔ شما در این ماه: <b>{place}</b> از {rank.Count}", $"🏆 Your place this month: <b>{place}</b> of {rank.Count}"));
         sb.Append(total >= 0 ? L(lang, "\nآفرین! با همین نظم ادامه دهید.", "\nWell done! Keep the same discipline.")
                              : month ? L(lang, "\nماه سختی بود؛ ریسک را کوچک نگه دارید، ماه بعد فرصت تازه است.", "\nA hard month; keep the risk small, next month is a new chance.")
