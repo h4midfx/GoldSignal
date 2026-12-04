@@ -356,3 +356,7 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **113** The same panel splits results by buy / sell and by market / limit orders.
 - **114** Average time in a trade, and the best and weakest weekday.
 - **115** Results for strong (85+) and other signals; if the weaker ones lost and the strong ones won, it suggests the «🎯 Signal filter» (with a button to it).
+
+## Step 116 (flaky internet)
+
+- **116** Telegram calls (sending, editing, button answers and polling) are tried up to 3 more times when the connection could not even be opened (SSL reset, connect timeout). Errors after the request may have reached Telegram are not repeated, so no double messages.

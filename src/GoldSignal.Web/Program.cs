@@ -22,7 +22,8 @@ builder.Services.AddHttpClient("news", c =>
     c.Timeout = TimeSpan.FromSeconds(30);
     c.DefaultRequestHeaders.UserAgent.ParseAdd("GoldSignal/1.0");
 });
-builder.Services.AddHttpClient("telegram", c => c.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddTransient<ConnectRetryHandler>();
+builder.Services.AddHttpClient("telegram", c => c.Timeout = TimeSpan.FromSeconds(20)).AddHttpMessageHandler<ConnectRetryHandler>(); // Phase 116
 
 static HttpClient Client(IServiceProvider sp, string name) => sp.GetRequiredService<IHttpClientFactory>().CreateClient(name);
 
@@ -71,7 +72,7 @@ builder.Services.AddSingleton<MyPage>();
 builder.Services.AddSingleton<ChartService>();
 builder.Services.AddSingleton<SignalWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SignalWorker>());
-builder.Services.AddHttpClient("telegram-poll", c => c.Timeout = TimeSpan.FromSeconds(90));
+builder.Services.AddHttpClient("telegram-poll", c => c.Timeout = TimeSpan.FromSeconds(90)).AddHttpMessageHandler<ConnectRetryHandler>();
 builder.Services.AddHostedService<TelegramBot>();
 
 var app = builder.Build();
