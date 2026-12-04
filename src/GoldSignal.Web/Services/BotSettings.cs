@@ -39,6 +39,7 @@ public sealed class BotSettings
         public Dictionary<string, double>? Strategy { get; set; }
         public string? SalesReportWeek { get; set; }
         public string? MonthlyPostMonth { get; set; }
+        public bool SignalsPaused { get; set; }
         public string? WeeklyOutlookDay { get; set; }
     }
 
@@ -58,6 +59,14 @@ public sealed class BotSettings
     private string? _salesReportWeek;
     private string? _monthlyPostMonth;
     private string? _weeklyOutlookDay;
+    private bool _signalsPaused;
+
+    /// <summary>Phase 100: the admin paused new signals (holiday, strange market). Open signals are still followed.</summary>
+    public bool SignalsPaused
+    {
+        get { lock (_lock) return _signalsPaused; }
+        set { lock (_lock) { _signalsPaused = value; Save(); } }
+    }
     private readonly SignalSettings _defaults;
     private readonly SignalSettings _signals;
 
@@ -157,6 +166,7 @@ public sealed class BotSettings
         _salesReportWeek = saved.SalesReportWeek;
         _monthlyPostMonth = saved.MonthlyPostMonth;
         _weeklyOutlookDay = saved.WeeklyOutlookDay;
+        _signalsPaused = saved.SignalsPaused;
         foreach (var (k, v) in _strategy) Apply(_signals, k, v);
         _minScore = saved.MinScore;
         _walkForwardMonth = saved.WalkForwardMonth;
@@ -459,6 +469,7 @@ public sealed class BotSettings
             SalesReportWeek = _salesReportWeek,
             MonthlyPostMonth = _monthlyPostMonth,
             WeeklyOutlookDay = _weeklyOutlookDay,
+            SignalsPaused = _signalsPaused,
         }, Json));
     }
 }

@@ -121,6 +121,70 @@ public static class MemberTools
     public static readonly double[] AccountChoices = [100, 500, 1000, 5000, 10000, 50000];
     public static readonly double[] RiskChoices = [0.5, 1, 2];
 
+    // ---------------------------------------------------------------- Phase 98: FAQ
+
+    public static readonly (string QFa, string QEn, string AFa, string AEn)[] Faq =
+    [
+        ("سیگنال‌ها چطور می‌آیند؟", "How do signals arrive?",
+         "ربات هر ۱۵ دقیقه بازار را بررسی می‌کند. وقتی ستاپ خوب پیدا شود، سیگنال با ورود، حد ضرر (SL) و ۳ حد سود (TP) خودکار برایتان می‌آید؛ بعد هر تغییر (TP خورد، SL، لغو) هم خبر داده می‌شود.",
+         "The bot checks the market every 15 minutes. When it finds a good setup, the signal with entry, stop loss (SL) and 3 take-profits (TP) comes to you automatically; every change after that (TP hit, SL, cancel) is sent too."),
+        ("با TP1، TP2 و TP3 چه کنم؟", "What do I do at TP1, TP2 and TP3?",
+         "در TP1 نیمی از حجم را ببندید و SL را به نقطهٔ ورود ببرید (بی‌خطر). در TP2 حدود ۳۰٪ دیگر را ببندید و SL را به TP1 ببرید. باقی را تا TP3 نگه دارید. ربات با لات شما دقیق می‌گوید چند لات ببندید.",
+         "At TP1 close half and move the SL to entry (risk-free). At TP2 close about 30% more and move the SL to TP1. Keep the rest for TP3. The bot tells you exactly how many lots to close with your lot size."),
+        ("لیمیت و مارکت یعنی چه؟", "What are limit and market orders?",
+         "مارکت: همین حالا با قیمت فعلی وارد شوید. لیمیت (BUY LIMIT / SELL LIMIT): سفارش را روی قیمت ورود بگذارید تا وقتی قیمت به آن رسید پر شود.",
+         "Market: enter now at the current price. Limit (BUY LIMIT / SELL LIMIT): place the order at the entry price; it fills when price gets there."),
+        ("اگر لیمیت پر نشود؟", "What if a limit order never fills?",
+         "بعد از مدتی منقضی می‌شود و پیام «منقضی شد» می‌آید. اگر برایش اعتبار داده بودید، ۱ سیگنال به حسابتان برمی‌گردد.",
+         "It expires after a while and you get an «expired» message. If you paid a signal for it, 1 signal is given back to you."),
+        ("چطور پرداخت کنم؟", "How do I pay?",
+         "از «💎 خرید سیگنال»: با Telegram Stars (کارت بانکی، Apple Pay، Google Pay) فوراً فعال می‌شود، یا با USDT که بعد از تأیید مدیر فعال می‌شود. می‌توانید برای دوستتان هم هدیه بخرید.",
+         "From «💎 Buy signals»: Telegram Stars (card, Apple Pay, Google Pay) activate at once, or USDT, active after the admin checks it. You can also buy a gift for a friend."),
+        ("سود تضمینی است؟", "Is profit guaranteed?",
+         "نه. هیچ سیگنالی تضمینی نیست؛ باخت هم بخشی از ترید است. ریسک هر معامله را کم نگه دارید (۰٫۵ تا ۱٪ حساب) و نتیجهٔ واقعی ربات را در «📊 نتیجهٔ واقعی» ببینید.",
+         "No. No signal is guaranteed; losses are part of trading. Keep the risk per trade small (0.5–1% of the account) and see the bot's real record in «📊 Real results»."),
+        ("حجم لات من چطور حساب می‌شود؟", "How is my lot size worked out?",
+         "در «📦 حجم لات من» اندازهٔ حساب و درصد ریسک را بزنید. ربات برای هر سیگنال از فاصلهٔ ورود تا SL حساب می‌کند چند لات بگیرید تا فقط همان درصد را ریسک کنید.",
+         "In «📦 My lot size» pick your account size and risk %. For every signal the bot uses the distance from entry to SL to work out how many lots risk exactly that %."),
+    ];
+
+    // ---------------------------------------------------------------- Phase 99: what's new
+
+    public const string WhatsNewFa =
+        "🆕 <b>تازه‌های ربات</b>\n\n" +
+        "📊 «بازار الان» و 📅 «تقویم خبر» در منو\n" +
+        "🎯 فیلتر سیگنال: فقط سیگنال‌های قوی، بدون وقت خبر، حداکثر روزانه\n" +
+        "🌙 ساعت آرام: پیام‌ها شب بی‌صدا می‌آیند\n" +
+        "📋 کپی ورود / SL / TP با یک دکمه\n" +
+        "🧠 «چرا این سیگنال؟»، تحلیل عکس چارت، نظر AI دربارهٔ معاملات شما\n" +
+        "🏆 جدول هفته و 📅 گزارش هفتگی شما\n" +
+        "🎁 خرید سیگنال هدیه برای دوستان\n" +
+        "👍👎 نظر دادن به سیگنال‌ها";
+
+    public const string WhatsNewEn =
+        "🆕 <b>What's new</b>\n\n" +
+        "📊 «Market now» and 📅 «News calendar» in the menu\n" +
+        "🎯 Signal filter: only strong signals, not at news time, daily maximum\n" +
+        "🌙 Quiet hours: messages arrive without sound at night\n" +
+        "📋 Copy entry / SL / TP with one tap\n" +
+        "🧠 «Why this signal?», chart screenshot analysis, AI review of your trades\n" +
+        "🏆 Weekly leaderboard and 📅 your weekly report\n" +
+        "🎁 Buy signals as a gift for friends\n" +
+        "👍👎 Rate the signals";
+
+    // ---------------------------------------------------------------- Phase 96: loyalty
+
+    public static readonly int[] LoyaltyMilestones = [30, 100, 365];
+
+    /// <summary>The milestone (days with the bot) to thank the user for now, or null. Only within 3 days of it, so old users are not all thanked at once.</summary>
+    public static int? LoyaltyDue(Subscriber u, DateTime nowUtc)
+    {
+        var days = (nowUtc - u.JoinedUtc).TotalDays;
+        foreach (var m in LoyaltyMilestones)
+            if (days >= m && days < m + 3 && u.LoyaltyDays < m) return m;
+        return null;
+    }
+
     // ---------------------------------------------------------------- Phase 80: copy button
 
     /// <summary>The signal's numbers in one line, for pasting into MT5 or a notes app.</summary>

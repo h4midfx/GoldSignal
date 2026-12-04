@@ -323,3 +323,12 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **92** «📦 My lot size» now has buttons for the account size ($100–$50,000) and the risk (0.5/1/2%); typing still works.
 - **93** The admin's daily report also has new users, active users, VIP, sales, gifts, pending crypto, open support, AI use and 👍/👎.
 - **94** The 🧠 AI panel has one-tap questions (gold today, what is SMC, risk per trade, this week's news).
+
+## Step 95–100 features (broadcast buy button, loyalty, history periods, FAQ, what's new, pause)
+
+- **95** Admin broadcasts get a «💎 Buy signals» button for members without VIP.
+- **96** 30 / 100 / 365 days with the bot: a thank-you and 1 free signal (VIP: 1 extra day). Only within 3 days of the date, so old members are not all thanked at once. `Loyalty` in the sales settings turns it off.
+- **97** «📜 History» has 7 days / 30 days / All buttons.
+- **98** «❓ Help» → «❓ Common questions»: one-tap answers (TP1–TP3, limit orders, payment, lot size…).
+- **99** «❓ Help» → «🆕 What's new».
+- **100** Admin 📊 → «⏸ توقف / ادامهٔ سیگنال‌ها»: no new signals until turned on again (open ones are still followed; you are told once a day when a setup was skipped).

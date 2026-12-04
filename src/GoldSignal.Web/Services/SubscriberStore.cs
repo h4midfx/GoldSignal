@@ -105,6 +105,8 @@ public sealed class SalesSettings
     public int AiDailyVip { get; set; } = 20;
     /// <summary>Phase 65: the AI's pre-news analysis note for members (silent, with a button).</summary>
     public bool AiNews { get; set; } = true;
+    /// <summary>Phase 96: a thank-you gift (1 signal, or 1 VIP day) after 30, 100 and 365 days with the bot.</summary>
+    public bool Loyalty { get; set; } = true;
     /// <summary>A short market summary every weekday morning for VIP members.</summary>
     public bool VipDaily { get; set; } = true;
     /// <summary>Most subscriber accounts connected at once (each costs a MetaApi fee).</summary>
@@ -217,6 +219,8 @@ public sealed class Subscriber
     public bool NewsSkip { get; set; }
     /// <summary>Phase 86: at most this many new signals a day (0 = no limit).</summary>
     public int MaxPerDay { get; set; }
+    /// <summary>Phase 96: the last loyalty milestone (days) the user was thanked for.</summary>
+    public int LoyaltyDays { get; set; }
 
     public bool IsVip(DateTime nowUtc) => Unlimited || VipUntilUtc > nowUtc;
     /// <summary>The discount in percent that applies right now (0 = none).</summary>

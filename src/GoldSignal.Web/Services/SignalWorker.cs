@@ -261,6 +261,13 @@ public sealed class SignalWorker(
         DateTime now, CancellationToken ct)
     {
         if (signal is null || store.GetOpen().Any(s => MarketOf(s).Equals(symbol, StringComparison.OrdinalIgnoreCase))) return;
+        if (botSettings.SignalsPaused)
+        {
+            // Phase 100: paused by the admin — tell the admin once a day that a setup was skipped.
+            if (_sentToday.Add(day + ":paused:" + symbol))
+                await telegram.SendTextAsync($"⏸ ستاپ {SignalTexts.Market(signal)} پیدا شد ولی فرستاده نشد: سیگنال‌ها متوقف است. ادامه: 📊 → «⏸ توقف / ادامهٔ سیگنال‌ها».", ct);
+            return;
+        }
         signal.Symbol = symbol;
         if (!symbol.Equals(MainSymbol, StringComparison.OrdinalIgnoreCase))
             signal.SetupKey = symbol + ":" + signal.SetupKey; // gold keys stay as they were
