@@ -1768,11 +1768,11 @@ public sealed class SubscriberBot(
             subs.Change(u.ChatId, s => { s.DiscountPct = Math.Clamp(sales.WinBackDiscountPct, 1, 90); s.DiscountUntilUtc = until; s.LastDiscountUtc = nowUtc; });
             var pct = Math.Clamp(sales.WinBackDiscountPct, 1, 90);
             var when = $"{settings.Date(until)} {settings.Time(until)}";
-            if (await tg.SendToAsync(u.ChatId, L(u.Lang,
+            var giftResult = await tg.SendToCheckedAsync(u.ChatId, L(u.Lang,
                     $"🎁 <b>هدیهٔ مخصوص شما: {pct}٪ تخفیف</b> روی همهٔ بسته‌ها، فقط تا {when}.\nدکمهٔ «💎 خرید سیگنال» را بزنید؛ قیمت‌ها خودکار کم شده‌اند.",
-                    $"🎁 <b>A gift for you: {pct}% off</b> all packages, only until {when}.\nTap «💎 Buy signals»; the prices are already lower."), ct, Kb(u.Lang), silent: true))
-                given.Add(Html(u.Display));
-            else subs.Change(u.ChatId, s => s.Gone = true);
+                    $"🎁 <b>A gift for you: {pct}% off</b> all packages, only until {when}.\nTap «💎 Buy signals»; the prices are already lower."), ct, Kb(u.Lang), silent: true);
+            if (giftResult == TelegramNotifier.SendResult.Ok) given.Add(Html(u.Display));
+            else if (giftResult == TelegramNotifier.SendResult.Gone) subs.Change(u.ChatId, s => s.Gone = true);
             await Task.Delay(50, ct);
         }
         if (given.Count > 0)
@@ -1860,7 +1860,7 @@ public sealed class SubscriberBot(
             var markup = index + 1 < Lessons.Count
                 ? JsonSerializer.Serialize(new { inline_keyboard = new[] { new[] { new { text = L(u.Lang, "🔕 درس‌های بعدی را نمی‌خواهم", "🔕 No more lessons"), callback_data = "us:lessons" } } } })
                 : Kb(u.Lang);
-            if (!await tg.SendToAsync(u.ChatId, Lessons.Text(index, u.Lang), ct, markup, silent: true)) subs.Change(u.ChatId, s => s.Gone = true);
+            if (await tg.SendToCheckedAsync(u.ChatId, Lessons.Text(index, u.Lang), ct, markup, silent: true) == TelegramNotifier.SendResult.Gone) subs.Change(u.ChatId, s => s.Gone = true);
             await Task.Delay(50, ct);
         }
     }
@@ -2310,6 +2310,7 @@ public sealed class SubscriberBot(
         if (signal.IsDemo) return sent;
         var all = signals.GetAll(); // for the prop-firm checks
         var sales = subs.Sales;
+        var retry = new List<(long ChatId, string Text, string Buttons, bool Free)>(); // Phase 148
         foreach (var user in subs.All().Where(u => u.ChatId != AdminId && !u.Blocked && !u.Gone && !(u.CryptoOff && IsCrypto(signal))))
         {
             var now = DateTime.UtcNow;
@@ -2367,17 +2368,45 @@ public sealed class SubscriberBot(
             var propNote = prop is null ? ""
                 : prop.Ok ? L(lang, $"\n🏦 پراپ ({Html(user.Prop!.Firm)}): ریسک {prop.RiskPct:0.##}٪", $"\n🏦 Prop ({Html(user.Prop!.Firm)}): risk {prop.RiskPct:0.##}%")
                 : "\n\n⛔ 🏦 <b>" + PropBot.Reason(prop.Reason, lang) + "</b>";
-            if (await tg.SendToAsync(user.ChatId, NewSignal(signal, lang, lots, risk, expires) + (IsCrypto(signal) ? MemberTools.NewMarketNote(lang) : "") + propNote + note, ct, MemberTools.JournalButtons(signal.Id, lang, ai.Enabled, MemberTools.CopyText(signal))))
+            var signalText = NewSignal(signal, lang, lots, risk, expires) + (IsCrypto(signal) ? MemberTools.NewMarketNote(lang) : "") + propNote + note;
+            var signalButtons = MemberTools.JournalButtons(signal.Id, lang, ai.Enabled, MemberTools.CopyText(signal));
+            var delivery = await tg.SendToCheckedAsync(user.ChatId, signalText, ct, signalButtons);
+            if (delivery == TelegramNotifier.SendResult.Ok)
             {
                 sent.Add(user.ChatId);
                 if (!free) signal.PaidBy.Add(user.ChatId); // given back if the limit order never fills
             }
-            else
+            else if (delivery == TelegramNotifier.SendResult.Gone)
             {
                 subs.Change(user.ChatId, s => { if (!free) s.Credits++; s.SignalsReceived--; s.Gone = true; });
-                log.LogInformation("Could not deliver signal to {Chat}; marked as gone", user.ChatId);
+                log.LogInformation("Signal not delivered to {Chat}: the member blocked the bot", user.ChatId);
             }
+            else retry.Add((user.ChatId, signalText, signalButtons, free)); // Phase 148: the internet dropped; try again below
             await Task.Delay(50, ct); // stay far below Telegram's 30 messages a second
+        }
+        // Phase 148: a dropped connection is tried again after 20 s and 60 s; the signal is given back only if it never arrives.
+        foreach (var wait in MemberTools.SignalRetryWaits)
+        {
+            if (retry.Count == 0) break;
+            await Task.Delay(wait, ct);
+            var still = new List<(long ChatId, string Text, string Buttons, bool Free)>();
+            foreach (var r in retry)
+            {
+                if (await tg.SendToCheckedAsync(r.ChatId, r.Text, ct, r.Buttons) == TelegramNotifier.SendResult.Ok)
+                {
+                    sent.Add(r.ChatId);
+                    if (!r.Free) signal.PaidBy.Add(r.ChatId);
+                }
+                else still.Add(r);
+                await Task.Delay(50, ct);
+            }
+            retry = still;
+        }
+        foreach (var r in retry) subs.Change(r.ChatId, s => { if (!r.Free) s.Credits++; s.SignalsReceived--; });
+        if (retry.Count > 0) // Phase 149
+        {
+            log.LogWarning("Signal #{Id} could not reach {Count} members (internet)", signal.Id, retry.Count);
+            await tg.SendToAsync(AdminId, MemberTools.UndeliveredNote(signal.Id, retry.Count), ct);
         }
         return sent;
     }
@@ -2665,8 +2694,9 @@ public sealed class SubscriberBot(
             var markup = subs.Sales.Enabled && !u.IsVip(now) && !u.Unlimited
                 ? JsonSerializer.Serialize(new { inline_keyboard = new[] { new[] { new { text = L(u.Lang, "💎 خرید سیگنال", "💎 Buy signals"), callback_data = "m:buy" } } } })
                 : HomeButton(u.Lang);
-            if (await tg.SendToAsync(u.ChatId, "📢 " + Html(message), ct, markup, silent: true)) n++;
-            else subs.Change(u.ChatId, s => s.Gone = true);
+            var castResult = await tg.SendToCheckedAsync(u.ChatId, "📢 " + Html(message), ct, markup, silent: true);
+            if (castResult == TelegramNotifier.SendResult.Ok) n++;
+            else if (castResult == TelegramNotifier.SendResult.Gone) subs.Change(u.ChatId, s => s.Gone = true);
             await Task.Delay(50, ct);
         }
         return $"✅ برای {n} کاربر ({MemberTools.AudienceName(audience)}) فرستاده شد.";

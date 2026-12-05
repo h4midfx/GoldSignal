@@ -408,3 +408,10 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **144** The update note is tracked per member (`LastUpdateNote`) and sent again next run to anyone it did not reach.
 - **145** «📊 Market now» at the weekend says when gold opens again in the member's time, and that Bitcoin trades 24/7.
 - **146** The update note mentions this.
+
+## Step 147–150 features (no lost members or signals on bad internet)
+
+- **147** A member is marked «gone» only when Telegram says they blocked the bot or the chat no longer exists (403 / chat not found), not when the internet drops. Before, a dropped connection while sending a signal, lesson, broadcast or discount stopped all future signals to that member.
+- **148** A signal that could not be sent because of the connection is tried again after 20 s and 60 s. If it never arrives, the member's signal is given back.
+- **149** The admin gets a message when a signal could not reach some members.
+- **150** Update note `2026-12-05` tells members about it.

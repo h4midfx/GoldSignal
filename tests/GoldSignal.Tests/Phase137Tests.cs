@@ -50,7 +50,5 @@ public class Phase137Tests
             Assert.Equal(1, store.Get(1)!.SignalsRefunded);
         }
         finally { if (File.Exists(path)) File.Delete(path); }
-        Assert.Contains("got back", MemberTools.UpdateNoteEn);
-        Assert.EndsWith("b", MemberTools.UpdateVersion);
     }
 }

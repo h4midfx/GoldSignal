@@ -96,6 +96,14 @@ public static class MemberTools
         return sb.ToString();
     }
 
+    // ---------------------------------------------------------------- Phases 148–149: signal delivery when the internet drops
+
+    public static readonly TimeSpan[] SignalRetryWaits = [TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(60)];
+
+    public static string UndeliveredNote(long signalId, int count) =>
+        $"⚠️ <b>سیگنال #{signalId} به {count} عضو نرسید</b> (اینترنت/تلگرام قطع بود، ۳ بار دوباره امتحان شد).\n" +
+        "سیگنال از حسابشان کم نشد. اینترنت این کامپیوتر را چک کنید: «بیشتر» → «🌐 چک اینترنت ربات».";
+
     // ---------------------------------------------------------------- Phase 139: time in trade
 
     /// <summary>"⏱ Time in trade: 3h 20m" for a closed signal that filled, else "".</summary>
@@ -510,13 +518,11 @@ public static class MemberTools
     // ---------------------------------------------------------------- Phase 136: update note
 
     /// <summary>Change this (and the texts) with each update: every member gets the note once.</summary>
-    public const string UpdateVersion = "2026-12-04b";
+    public const string UpdateVersion = "2026-12-05";
 
     public const string UpdateNoteFa =
         "🆕 <b>ربات به‌روز شد! تازه‌ها:</b>\n\n" +
-        "🎁 در «👤 حساب من» می‌بینید چند سیگنال به شما برگشته است.\n" +
-        "⏱ پیام بسته شدن سیگنال حالا مدت معامله را هم می‌گوید.\n" +
-        "🌐 «📊 تحلیل معاملات من» طلا و بیت‌کوین را جدا نشان می‌دهد.\n" +
+        "📶 اگر اینترنت لحظه‌ای قطع شود، سیگنال دوباره برایتان فرستاده می‌شود؛ اگر هرگز نرسد، از حسابتان کم نمی‌شود.\n" +
         "🔓 «📊 بازار الان» در آخر هفته می‌گوید طلا کی دوباره باز می‌شود.\n\n" +
         "<b>یادآوری از قبل:</b>\n" +
         "💎 <b>سیگنال فقط با سود حساب می‌شود:</b> اگر سیگنالی به TP1 نرسد، به حساب شما برمی‌گردد.\n" +
@@ -530,9 +536,7 @@ public static class MemberTools
 
     public const string UpdateNoteEn =
         "🆕 <b>The bot was updated! What's new:</b>\n\n" +
-        "🎁 «👤 My account» shows how many signals you got back.\n" +
-        "⏱ The close message of a signal now says how long the trade took.\n" +
-        "🌐 «📊 My breakdown» shows gold and Bitcoin apart.\n" +
+        "📶 If the internet drops for a moment, the signal is sent to you again; if it never arrives, it is not taken from your balance.\n" +
         "🔓 «📊 Market now» says when gold opens again at the weekend.\n\n" +
         "<b>Reminder:</b>\n" +
         "💎 <b>A signal only counts when it wins:</b> if it does not reach TP1, you get it back.\n" +
