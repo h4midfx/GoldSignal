@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace GoldSignal.Tests;
 
 /// <summary>Phase 116: Telegram calls are tried again when the connection could not be opened.</summary>
+[Collection("ConnectRetryStatics")]
 public class Phase116Tests
 {
     private sealed class Flaky(int failures, HttpRequestError error) : HttpMessageHandler

@@ -415,3 +415,10 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **148** A signal that could not be sent because of the connection is tried again after 20 s and 60 s. If it never arrives, the member's signal is given back.
 - **149** The admin gets a message when a signal could not reach some members.
 - **150** Update note `2026-12-05` tells members about it.
+
+## Step 151–154 features (nothing lost when Telegram drops)
+
+- **151** A TP/SL/cancel update that could not be sent because of the connection is tried again after 20 s, then from the outbox.
+- **152** After Telegram was unreachable for 5+ minutes, the admin gets «📶 Telegram was not reachable from … to …» with how long, once the connection is back.
+- **153** «🌐 چک اینترنت ربات» also shows retries and failures since the bot started, and the last outage.
+- **154** An outbox (memory only) keeps lost updates and price alerts and sends them on every run of the bot (about every 15 minutes) for up to 2 hours. A price alert that could not be sent is no longer lost.

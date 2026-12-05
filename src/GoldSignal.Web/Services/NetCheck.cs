@@ -45,6 +45,9 @@ public static class NetCheck
         var sb = new StringBuilder("🌐 <b>چک اینترنت ربات</b>\n\n");
         foreach (var r in results) sb.AppendLine(Line(r.t.Name, r.ok, r.ms, r.error));
         var neededDown = results.Where(r => !r.ok && r.t.Needed).Select(r => r.t.Name).ToList();
+        var (retries, gaveUp, last) = ConnectRetryHandler.Totals; // Phase 153
+        sb.AppendLine($"\n📊 از روشن شدن ربات: {retries} بار وصل دوباره، {gaveUp} بار ناموفق" +
+                      (last is { } o ? $"\n📶 آخرین قطعی تلگرام: {o.Start:yyyy-MM-dd HH:mm} تا {o.End:HH:mm} UTC" : ""));
         sb.Append(neededDown.Count == 0
             ? "\n👍 چیزهای لازم برای ربات در دسترس است."
             : $"\n⚠️ {string.Join("، ", neededDown)} در دسترس نیست؛ اینترنت یا VPN این کامپیوتر را چک کنید.");

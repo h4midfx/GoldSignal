@@ -674,6 +674,34 @@ public sealed class SubscriberBot(
         }
     }
 
+    private readonly Outbox outbox = new();
+
+    /// <summary>Phase 154: messages lost to a dropped connection, tried again.</summary>
+    private async Task FlushOutboxAsync(DateTime nowUtc, CancellationToken ct)
+    {
+        var (due, dropped) = outbox.Take(nowUtc);
+        if (dropped > 0) log.LogWarning("Outbox: {Count} old messages dropped (internet down too long)", dropped);
+        var late = 0;
+        foreach (var item in due)
+        {
+            var r = await tg.SendToCheckedAsync(item.ChatId, item.Text, ct, item.Markup);
+            if (r == TelegramNotifier.SendResult.Ok) late++;
+            if (r == TelegramNotifier.SendResult.Failed) outbox.Add(item.ChatId, item.Text, item.Markup, item.UntilUtc);
+            else if (r == TelegramNotifier.SendResult.Gone) subs.Change(item.ChatId, s => s.Gone = true);
+            await Task.Delay(50, ct);
+        }
+        if (due.Count > 0) log.LogInformation("Outbox: {Sent} of {Count} messages delivered late", late, due.Count);
+    }
+
+    /// <summary>Phase 152: after Telegram was unreachable for 5+ minutes, the admin hears when and how long.</summary>
+    private async Task SendOutageNoteAsync(CancellationToken ct)
+    {
+        if (ConnectRetryHandler.TakeOutage() is not { } o) return;
+        if (!await tg.SendToAsync(AdminId, MemberTools.OutageNote(settings.Date(o.Start) + " " + settings.Time(o.Start), settings.Time(o.End),
+                                                                     MemberTools.Until(o.Start, o.End, "fa"), outbox.Count), ct))
+            ConnectRetryHandler.PutBackOutage(o);
+    }
+
     /// <summary>Phase 134: BTC back to test mode after a bad start; the admin is told.</summary>
     private async Task CryptoGuardAsync(CancellationToken ct)
     {
@@ -1067,9 +1095,11 @@ public sealed class SubscriberBot(
             subs.Change(u.ChatId, s => s.Alerts.RemoveAll(a => hit.Any(h => h.Price == a.Price && h.CreatedUtc == a.CreatedUtc) || nowUtc - a.CreatedUtc > TimeSpan.FromDays(30)));
             foreach (var a in hit)
             {
-                await tg.SendToAsync(u.ChatId, L(u.Lang,
+                var alertText = L(u.Lang,
                     $"🔔 <b>طلا به {a.Price.ToString("F2", CultureInfo.InvariantCulture)} رسید</b> (الان {last.Close.ToString("F2", CultureInfo.InvariantCulture)}).\nاین فقط هشدار قیمت است، نه سیگنال.",
-                    $"🔔 <b>Gold reached {a.Price.ToString("F2", CultureInfo.InvariantCulture)}</b> (now {last.Close.ToString("F2", CultureInfo.InvariantCulture)}).\nThis is only a price alert, not a signal."), ct, Kb(u.Lang));
+                    $"🔔 <b>Gold reached {a.Price.ToString("F2", CultureInfo.InvariantCulture)}</b> (now {last.Close.ToString("F2", CultureInfo.InvariantCulture)}).\nThis is only a price alert, not a signal.");
+                if (await tg.SendToCheckedAsync(u.ChatId, alertText, ct, Kb(u.Lang)) == TelegramNotifier.SendResult.Failed)
+                    outbox.Add(u.ChatId, alertText, Kb(u.Lang), nowUtc + MemberTools.OutboxKeep); // Phase 154
                 await Task.Delay(50, ct);
             }
         }
@@ -1875,6 +1905,8 @@ public sealed class SubscriberBot(
         await SendWeeklyReportsAsync(users, nowUtc, ct);
         await SendMonthlyReportsAsync(users, nowUtc, ct);
         await SendSessionPingsAsync(users, nowUtc, ct);
+        await FlushOutboxAsync(nowUtc, ct);
+        await SendOutageNoteAsync(ct);
         await SendGoalNotesAsync(users, nowUtc, ct);
         await CryptoGuardAsync(ct);
         await SendUpdateNoteAsync(nowUtc, ct);
@@ -2419,6 +2451,7 @@ public sealed class SubscriberBot(
     public async Task<bool> BroadcastUpdateAsync(Signal signal, SignalStatus oldStatus, int oldTpHit, CancellationToken ct)
     {
         HashSet<long> refunded = [];
+        var failedUpdates = new List<(long ChatId, string Text, string? Markup)>();
         if (signal.RefundDue && subs.Sales.RefundUntriggered)
         {
             refunded = [.. subs.RefundCredits(signal.PaidBy)];
@@ -2472,8 +2505,21 @@ public sealed class SubscriberBot(
             var share = signal.ResultR > 0.5 && botName is not null ? MemberTools.ShareUrl(signal, InviteLink(botName, chatId), lang) : null; // Phase 89
             var rate = signal.Status == SignalStatus.Closed && oldStatus != SignalStatus.Closed && signal.ResultR is not null
                        && subs.Get(chatId) is { } rater && !MemberTools.Skipped(rater, signal.Id) ? MemberTools.RateButtons(signal.Id, lang, share) : null;
-            await tg.SendToAsync(chatId, Update(signal, text, lang) + MemberTools.DurationLine(signal, lang) + extra + note, ct, rate);
+            var updateText = Update(signal, text, lang) + MemberTools.DurationLine(signal, lang) + extra + note;
+            if (await tg.SendToCheckedAsync(chatId, updateText, ct, rate) == TelegramNotifier.SendResult.Failed)
+                failedUpdates.Add((chatId, updateText, rate)); // Phase 151
             await Task.Delay(50, ct);
+        }
+        // Phase 151: an update lost to a dropped connection: once more after 20 s, then the outbox (about every 15 min, for 2 hours).
+        if (failedUpdates.Count > 0)
+        {
+            await Task.Delay(MemberTools.SignalRetryWaits[0], ct);
+            foreach (var f in failedUpdates)
+            {
+                if (await tg.SendToCheckedAsync(f.ChatId, f.Text, ct, f.Markup) == TelegramNotifier.SendResult.Failed)
+                    outbox.Add(f.ChatId, f.Text, f.Markup, DateTime.UtcNow + MemberTools.OutboxKeep);
+                await Task.Delay(50, ct);
+            }
         }
         return signal.CreditsRefunded && refunded.Count > 0;
     }

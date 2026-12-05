@@ -100,6 +100,16 @@ public static class MemberTools
 
     public static readonly TimeSpan[] SignalRetryWaits = [TimeSpan.FromSeconds(20), TimeSpan.FromSeconds(60)];
 
+    /// <summary>Phase 154: how long a lost update or alert is still worth sending.</summary>
+    public static readonly TimeSpan OutboxKeep = TimeSpan.FromHours(2);
+
+    /// <summary>Phase 152: the admin's message after a Telegram outage.</summary>
+    public static string OutageNote(string from, string to, string length, int waiting) =>
+        $"📶 <b>تلگرام از این کامپیوتر در دسترس نبود</b>: {from} تا {to} ({length}).\n" +
+        "در این مدت دکمه‌ها جواب نمی‌دادند و پیام‌ها نمی‌رسید." +
+        (waiting > 0 ? $"\n📨 {waiting} پیام جامانده دوباره فرستاده می‌شود." : "") +
+        "\nاگر زیاد تکرار شد: اینترنت/VPN را چک کنید یا ربات را روی سرور ببرید.";
+
     public static string UndeliveredNote(long signalId, int count) =>
         $"⚠️ <b>سیگنال #{signalId} به {count} عضو نرسید</b> (اینترنت/تلگرام قطع بود، ۳ بار دوباره امتحان شد).\n" +
         "سیگنال از حسابشان کم نشد. اینترنت این کامپیوتر را چک کنید: «بیشتر» → «🌐 چک اینترنت ربات».";
