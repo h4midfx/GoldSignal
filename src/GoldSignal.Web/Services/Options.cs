@@ -42,6 +42,18 @@ public sealed class AppOptions
     /// <summary>Time zone for times in Telegram messages, until changed in the bot's ⚙️ settings.</summary>
     public string TelegramTimeZone { get; set; } = "Europe/Berlin";
     public string DataFolder { get; set; } = "data";
+    /// <summary>
+    /// Private: typing this word in your own chat opens a hidden panel (Persian) for the castle game player in
+    /// <see cref="CastleFolder"/>. Nothing about it appears in any menu. Empty = the panel does not exist.
+    /// Put it only in appsettings.Local.json.
+    /// </summary>
+    public string CastlePassword { get; set; } = "";
+    /// <summary>Folder of castle_bot.py, relative to the web project (default: the repo's castle folder).</summary>
+    public string CastleFolder { get; set; } = "../../castle";
+    /// <summary>Python used to run castle_bot.py.</summary>
+    public string CastlePython { get; set; } = "python";
+    /// <summary>Start the castle player together with this app (unless it was stopped from the panel).</summary>
+    public bool CastleAutoStart { get; set; } = true;
     /// <summary>Password for the web page. Empty = no login (fine on your own PC; set one on a server).</summary>
     public string WebPassword { get; set; } = "";
     /// <summary>

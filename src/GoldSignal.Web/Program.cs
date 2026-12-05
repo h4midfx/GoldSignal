@@ -68,6 +68,8 @@ builder.Services.AddSingleton(sp => new AutoTradeStore(sp.GetRequiredService<IOp
 builder.Services.AddSingleton<AutoTrader>();
 builder.Services.AddSingleton<AutoTradeBot>();
 builder.Services.AddSingleton<PropBot>();
+builder.Services.AddSingleton<CastleBot>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<CastleBot>());
 builder.Services.AddSingleton<MyPage>();
 builder.Services.AddSingleton<ChartService>();
 builder.Services.AddSingleton<SignalWorker>();
