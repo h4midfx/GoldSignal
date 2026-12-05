@@ -400,3 +400,11 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **139** When a filled signal closes, the update says how long the trade took (`⏱ Time in trade: 3h 20m`).
 - **140** «📊 My breakdown» splits results by market (gold / Bitcoin) once the member has BTC trades.
 - **141** A new update note (version `2026-12-04b`) tells members about these.
+
+## Step 142–146 features (bad internet, /net, update note retries, market opens)
+
+- **142** When prices cannot be loaded (internet down), member messages still run: reports, goal notes, update notes.
+- **143** Admin «🌐 چک اینترنت ربات» (`/net`) in «More»: checks Telegram, TwelveData, Yahoo, the news calendar and GitHub right now and says what is blocked.
+- **144** The update note is tracked per member (`LastUpdateNote`) and sent again next run to anyone it did not reach.
+- **145** «📊 Market now» at the weekend says when gold opens again in the member's time, and that Bitcoin trades 24/7.
+- **146** The update note mentions this.

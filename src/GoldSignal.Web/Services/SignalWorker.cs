@@ -65,6 +65,7 @@ public sealed class SignalWorker(
     public async Task RunOnceAsync(CancellationToken ct)
     {
         await _runGate.WaitAsync(ct);
+        var dailyDone = false; // Phase 142
         try
         {
             var settings = options.Value.Signals;
@@ -224,6 +225,7 @@ public sealed class SignalWorker(
                 }, ct);
             }
 
+            dailyDone = true;
             try { await subscribers.SendDailyMessagesAsync(now, events, ct); }
             catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Daily user messages failed"); }
         }
@@ -233,6 +235,12 @@ public sealed class SignalWorker(
             state.LastError = ex.Message;
             try { await CheckHealthAsync(DateTime.UtcNow, ex.Message, ct); }
             catch (Exception inner) when (inner is not OperationCanceledException) { log.LogWarning(inner, "Health alert failed"); }
+            // Phase 142: no prices must not stop reports, goal notes and update notes for members.
+            if (!dailyDone)
+            {
+                try { await subscribers.SendDailyMessagesAsync(DateTime.UtcNow, news.Events, ct); }
+                catch (Exception inner) when (inner is not OperationCanceledException) { log.LogWarning(inner, "Daily user messages failed"); }
+            }
         }
         finally
         {

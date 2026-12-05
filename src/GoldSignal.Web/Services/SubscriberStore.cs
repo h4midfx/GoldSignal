@@ -148,6 +148,8 @@ public sealed class Subscriber
     public int SignalsReceived { get; set; }
     /// <summary>Phase 137: signals given back so far (not filled, or no TP1).</summary>
     public int SignalsRefunded { get; set; }
+    /// <summary>Phase 144: the last update note version this member really received.</summary>
+    public string? LastUpdateNote { get; set; }
     public int StarsPaid { get; set; }
     public double UsdPaid { get; set; }
     /// <summary>The last time the user got the "out of signals" message, so it is not repeated for every signal.</summary>

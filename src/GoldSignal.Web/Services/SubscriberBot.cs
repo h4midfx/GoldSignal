@@ -571,6 +571,9 @@ public sealed class SubscriberBot(
             sb.AppendLine(L(lang, $"<i>آخرین کندل: {settings.Time(market.Candles[^1].TimeUtc)}</i>", $"<i>Last candle: {settings.Time(market.Candles[^1].TimeUtc)}</i>"));
         sb.AppendLine(L(lang, "\n🕐 <b>سشن‌های باز:</b>", "\n🕐 <b>Open sessions:</b>"));
         foreach (var s in MemberTools.Sessions(now, lang)) sb.AppendLine(s);
+        if (MemberTools.NextOpenUtc(now) is { } opens) // Phase 145
+            sb.AppendLine(L(lang, $"🔓 طلا دوباره باز می‌شود: {settings.Date(opens)} {settings.Time(opens)} (تا {MemberTools.Until(now, opens, lang)} دیگر). بیت‌کوین ۲۴/۷ باز است.",
+                                  $"🔓 Gold opens again: {settings.Date(opens)} {settings.Time(opens)} (in {MemberTools.Until(now, opens, lang)}). Bitcoin trades 24/7."));
         var open = signals.GetOpen().Count(s => !s.IsDemo);
         sb.AppendLine(L(lang, $"\n📈 سیگنال باز ربات: {open}", $"\n📈 The bot's open signals: {open}"));
         if (news.Events.Where(e => NewsFilter.IsHighImpactUsd(e) && e.TimeUtc > now).OrderBy(e => e.TimeUtc).FirstOrDefault() is { } next)
@@ -685,12 +688,12 @@ public sealed class SubscriberBot(
     /// <summary>Phase 136: once per bot update, tell every member what is new (silent).</summary>
     private async Task SendUpdateNoteAsync(DateTime nowUtc, CancellationToken ct)
     {
-        if (!settings.TryClaimUpdateNote(MemberTools.UpdateVersion)) return;
-        var users = subs.All().Where(u => !u.Blocked && !u.Gone).ToList();
-        log.LogInformation("Update note {Version} to {Count} members", MemberTools.UpdateVersion, users.Count);
+        var users = subs.All().Where(u => !u.Blocked && !u.Gone && u.LastUpdateNote != MemberTools.UpdateVersion).ToList();
+        if (users.Count == 0) return;
+        var sentCount = 0;
         foreach (var u in users)
         {
-            await tg.SendToAsync(u.ChatId, L(u.Lang, MemberTools.UpdateNoteFa, MemberTools.UpdateNoteEn), ct, WithBack(JsonSerializer.Serialize(new
+            var ok = await tg.SendToAsync(u.ChatId, L(u.Lang, MemberTools.UpdateNoteFa, MemberTools.UpdateNoteEn), ct, WithBack(JsonSerializer.Serialize(new
             {
                 inline_keyboard = new[]
                 {
@@ -698,8 +701,10 @@ public sealed class SubscriberBot(
                             new { text = L(u.Lang, "📒 معاملات من", "📒 My trades"), callback_data = "m:journal" } },
                 },
             }), u.Lang), silent: true);
+            if (ok) { subs.Change(u.ChatId, s => s.LastUpdateNote = MemberTools.UpdateVersion); sentCount++; } // not sent → tried again next run
             await Task.Delay(60, ct);
         }
+        log.LogInformation("Update note {Version}: {Sent} of {Count} members", MemberTools.UpdateVersion, sentCount, users.Count);
     }
 
     /// <summary>Phase 126: once a month, when a member's own monthly goal is reached.</summary>
@@ -2505,6 +2510,7 @@ public sealed class SubscriberBot(
                     ? "⏸ <b>سیگنال‌های جدید متوقف شد.</b> سیگنال‌های باز هنوز دنبال می‌شوند. ادامه: همین دکمه دوباره."
                     : "▶️ <b>سیگنال‌ها دوباره فعال شد.</b>";
             case "/leaders": return LeadersAdmin(DateTime.UtcNow);
+            case "/net": return await NetCheck.RunAsync(ct);
             default: return null;
         }
     }

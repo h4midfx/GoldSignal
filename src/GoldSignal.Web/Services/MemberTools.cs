@@ -348,6 +348,24 @@ public static class MemberTools
         return list;
     }
 
+    /// <summary>Phase 145: when gold opens again (Sunday 22:00 UTC), or null when it is open now.</summary>
+    public static DateTime? NextOpenUtc(DateTime nowUtc)
+    {
+        var h = nowUtc.Hour;
+        var closed = nowUtc.DayOfWeek == DayOfWeek.Saturday || (nowUtc.DayOfWeek == DayOfWeek.Friday && h >= 21) || (nowUtc.DayOfWeek == DayOfWeek.Sunday && h < 22);
+        if (!closed) return null;
+        var days = ((int)DayOfWeek.Sunday - (int)nowUtc.DayOfWeek + 7) % 7;
+        return nowUtc.Date.AddDays(days).AddHours(22);
+    }
+
+    /// <summary>"1d 11h" / "3h 20m" until a time.</summary>
+    public static string Until(DateTime fromUtc, DateTime toUtc, string lang)
+    {
+        var d = toUtc - fromUtc;
+        return d.TotalDays >= 1 ? $"{(int)d.TotalDays}" + L(lang, " روز ", "d ") + $"{d.Hours}" + L(lang, " ساعت", "h")
+             : $"{(int)d.TotalHours}" + L(lang, " ساعت ", "h ") + $"{d.Minutes}" + L(lang, " دقیقه", "m");
+    }
+
     /// <summary>The day's open, high, low and last price from the candles since <paramref name="dayStartUtc"/>.</summary>
     public static (double Open, double High, double Low, double Last)? DayRange(IReadOnlyList<Candle> candles, DateTime dayStartUtc)
     {
@@ -498,7 +516,8 @@ public static class MemberTools
         "🆕 <b>ربات به‌روز شد! تازه‌ها:</b>\n\n" +
         "🎁 در «👤 حساب من» می‌بینید چند سیگنال به شما برگشته است.\n" +
         "⏱ پیام بسته شدن سیگنال حالا مدت معامله را هم می‌گوید.\n" +
-        "🌐 «📊 تحلیل معاملات من» طلا و بیت‌کوین را جدا نشان می‌دهد.\n\n" +
+        "🌐 «📊 تحلیل معاملات من» طلا و بیت‌کوین را جدا نشان می‌دهد.\n" +
+        "🔓 «📊 بازار الان» در آخر هفته می‌گوید طلا کی دوباره باز می‌شود.\n\n" +
         "<b>یادآوری از قبل:</b>\n" +
         "💎 <b>سیگنال فقط با سود حساب می‌شود:</b> اگر سیگنالی به TP1 نرسد، به حساب شما برمی‌گردد.\n" +
         "₿ <b>سیگنال بیت‌کوین (BTC/USD)</b> اضافه شد؛ با نصف ریسک همیشگی (خاموش کردن: ⚙️).\n" +
@@ -513,7 +532,8 @@ public static class MemberTools
         "🆕 <b>The bot was updated! What's new:</b>\n\n" +
         "🎁 «👤 My account» shows how many signals you got back.\n" +
         "⏱ The close message of a signal now says how long the trade took.\n" +
-        "🌐 «📊 My breakdown» shows gold and Bitcoin apart.\n\n" +
+        "🌐 «📊 My breakdown» shows gold and Bitcoin apart.\n" +
+        "🔓 «📊 Market now» says when gold opens again at the weekend.\n\n" +
         "<b>Reminder:</b>\n" +
         "💎 <b>A signal only counts when it wins:</b> if it does not reach TP1, you get it back.\n" +
         "₿ <b>Bitcoin signals (BTC/USD)</b> are here, at half your usual risk (turn off: ⚙️).\n" +

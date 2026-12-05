@@ -406,6 +406,7 @@ public sealed class TelegramBot(
             new[] { B("⚙️ تنظیمات استراتژی", "cmd:/strategy"), B("🪙 سیگنال کریپتو", "cmd:/crypto") },
             new[] { B("🧪 SMC در برابر لندن", "cmd:/compare"), B("⏸ توقف / ادامهٔ سیگنال‌ها", "cmd:/pause") },
             new[] { B("🔬 چک ماهانهٔ استراتژی (همین حالا)", "cmd:/walkforward"), B("🧹 ستاپ‌های ضعیف", "cmd:/weak") },
+            new[] { B("🌐 چک اینترنت ربات", "cmd:/net") },
         },
     });
 
