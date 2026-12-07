@@ -62,8 +62,12 @@ public sealed class OffsetCandleProvider(ICandleProvider inner, BotSettings sett
 
     private static string Ticker(string symbol) => BybitProvider.TickerFor(symbol) ?? symbol;
 
+    // Phase 159: gold (and silver) without the dead candles the feed sends while the market is closed.
     public async Task<IReadOnlyList<Candle>> GetM15Async(int count, CancellationToken ct) =>
-        Shift(await inner.GetM15Async(count, ct));
+        Shift(Traded(await inner.GetM15Async(count, ct), 15));
+
+    private IReadOnlyList<Candle> Traded(IReadOnlyList<Candle> candles, int minutes) =>
+        inner.IsDemo || minutes <= 0 ? candles : TradedCandles.Only(candles, minutes);
 
     // The broker offset is for gold only; other markets come as they are.
     // BTC/ETH: from the crypto exchange (Bybit BTCUSDT / ETHUSDT) when set; the normal source if it fails.
@@ -89,11 +93,12 @@ public sealed class OffsetCandleProvider(ICandleProvider inner, BotSettings sett
             }
         }
         else lock (_lock) _source[symbol] = inner.Name;
-        return await inner.GetM15Async(symbol, count, ct);
+        var normal = await inner.GetM15Async(symbol, count, ct);
+        return MarketClock.IsAlwaysOpen(symbol) ? normal : Traded(normal, 15);
     }
 
     public async Task<IReadOnlyList<Candle>> GetCandlesAsync(string interval, int count, CancellationToken ct) =>
-        Shift(await inner.GetCandlesAsync(interval, count, ct));
+        Shift(Traded(await inner.GetCandlesAsync(interval, count, ct), TradedCandles.Minutes(interval)));
 
     // The backtest only needs price moves, not the exact level, so history is not shifted.
     public Task<IReadOnlyList<Candle>> GetHistoryAsync(int requests, CancellationToken ct) =>
