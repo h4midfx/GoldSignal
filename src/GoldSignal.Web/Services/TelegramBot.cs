@@ -30,6 +30,7 @@ public sealed class TelegramBot(
     AutoTradeBot autoBot,
     PropBot propBot,
     UptimeService uptime,
+    ICandleProvider prices,
     ILogger<TelegramBot> log) : BackgroundService
 {
     private static readonly Dictionary<string, string> WhyDari = new()
@@ -801,8 +802,71 @@ public sealed class TelegramBot(
         sb.AppendLine($"خرید: {Why(r.BlockedReason ?? r.BuyReason)}");
         sb.AppendLine($"فروش: {Why(r.BlockedReason ?? r.SellReason)}");
         if (state.Blackout is { } b) sb.AppendLine($"\n📰 خبر مهم: {WebUtility.HtmlEncode(b.Title)} — {settings.Time(b.TimeUtc)}");
+        // Phase 155: the other live markets (BTC…) — why there is (no) signal right now
+        Dictionary<string, EngineResult> others;
+        Dictionary<string, Candle> lasts;
+        lock (state.OtherResults) { others = new(state.OtherResults); lasts = new(state.OtherLast); }
+        var open = store.GetOpen();
+        foreach (var (symbol, other) in others.OrderBy(o => o.Key))
+            sb.Append('\n').Append(MarketWhy(symbol, other, lasts.TryGetValue(symbol, out var last) ? last : null,
+                (prices as OffsetCandleProvider)?.SourceOf(symbol),
+                open.Any(s => (s.Symbol ?? "").Equals(symbol, StringComparison.OrdinalIgnoreCase)),
+                DateTime.UtcNow, options.Value.Signals, settings.Time));
         sb.AppendLine($"\nآخرین بررسی: {settings.Time(state.LastRunUtc.Value)} ({settings.Label})");
         return sb.ToString();
+    }
+
+    /// <summary>Phase 155: one market's state in short — price, source, trends, buy/sell reason, killzone, what is missing.</summary>
+    public static string MarketWhy(string symbol, EngineResult r, Candle? last, string? source, bool hasOpenSignal, DateTime nowUtc,
+        SignalSettings s, Func<DateTime, string> time)
+    {
+        var crypto = MarketClock.IsAlwaysOpen(symbol);
+        var name = symbol.Replace("/", "") + (crypto && symbol.EndsWith("/USD", StringComparison.OrdinalIgnoreCase) ? "T" : "");
+        var sb = new StringBuilder($"{(crypto ? "🪙" : "📈")} <b>{name}</b>");
+        if (last is { } c) sb.Append($" — <code>{c.Close.ToString("0.##", CultureInfo.InvariantCulture)}</code>");
+        if (source is not null) sb.Append($" ({WebUtility.HtmlEncode(source)})");
+        sb.AppendLine();
+        sb.AppendLine($"H4: {Trend(r.H4Trend)} | H1: {Trend(r.H1Trend)} | M15: {Trend(r.M15Trend)}");
+        if (hasOpenSignal)
+        {
+            sb.AppendLine("📌 یک سیگنال باز دارد؛ تا بسته شدن آن، سیگنال جدیدی برای این بازار داده نمی‌شود.");
+            return sb.ToString();
+        }
+        sb.AppendLine($"خرید: {Why(r.BlockedReason ?? r.BuyReason)}");
+        sb.AppendLine($"فروش: {Why(r.BlockedReason ?? r.SellReason)}");
+        if (s.KillzoneOnly && r.BlockedReason is null && crypto)
+        {
+            if (MarketClock.KillzoneByClock(nowUtc) is { } kz)
+                sb.AppendLine($"🎯 الان {SessionsDari[kz].Replace("🎯 ", "")} است");
+            else
+            {
+                var t = new DateTime(nowUtc.Ticks - nowUtc.Ticks % TimeSpan.FromMinutes(15).Ticks, DateTimeKind.Utc);
+                for (var i = 0; i < 96 && MarketClock.KillzoneByClock(t) is null; i++) t = t.AddMinutes(15);
+                if (MarketClock.KillzoneByClock(t) is { } next)
+                    sb.AppendLine($"🎯 کیل‌زون بعدی: {SessionsDari[next].Replace("🎯 ", "")} از {time(t)}");
+            }
+        }
+        sb.Append("👉 ").AppendLine(Missing(r, s.MinScore));
+        return sb.ToString();
+    }
+
+    /// <summary>The one thing that is missing for a signal, in plain words.</summary>
+    internal static string Missing(EngineResult r, int minScore)
+    {
+        if (r.Signal is not null) return "ستاپ آماده است ✅";
+        if (r.BlockedReason is { } b) return b switch
+        {
+            "NEWS" => "صبر تا تمام شدن توقف خبر.",
+            "MARKET_CLOSED" => "صبر تا باز شدن بازار.",
+            _ => Why(b),
+        };
+        var codes = new[] { r.BuyReason, r.SellReason }.Where(c => c is not null).Select(c => c!).ToList();
+        if (codes.FirstOrDefault(c => c.StartsWith("LOW_SCORE")) is { } low && low.Split(':') is [_, var sc])
+            return $"ستاپ هست ولی امتیاز {sc} از ۱۰۰ است؛ حداقل {minScore} لازم است.";
+        if (codes.Any(c => c == "NOT_KILLZONE")) return "ستاپ نزدیک است، فقط باید کیل‌زون لندن یا نیویورک شروع شود.";
+        if (codes.Count > 0 && codes.All(c => c is "H1_NOT_ALIGNED" or "M15_NOT_ALIGNED" or "H4_AGAINST" or "H4_NOT_ALIGNED"))
+            return "روندها با هم یکی نیستند؛ صبر تا ۱۵ دقیقه و ۱ ساعته هم‌جهت شوند.";
+        return "هنوز ستاپ کامل نیست؛ ربات هر ۱۵ دقیقه دوباره بررسی می‌کند.";
     }
 
     private string LastSignal()

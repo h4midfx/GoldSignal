@@ -97,6 +97,71 @@ public class BybitProviderTests
         Assert.Contains("BTCUSDT", SignalTexts.NewSignal(s, "en"));
     }
 
+    /// <summary>Bybit that can be switched off and on.</summary>
+    private sealed class SwitchBybit : HttpMessageHandler
+    {
+        public bool Down { get; set; }
+        private readonly FakeBybit _up = new(DateTime.UtcNow);
+        private readonly FakeBybit _down = new(DateTime.UtcNow, fail: true);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) =>
+            Down ? new HttpMessageInvoker(_down).SendAsync(request, ct) : new HttpMessageInvoker(_up).SendAsync(request, ct);
+    }
+
+    [Fact]
+    public async Task Admin_is_told_once_when_Bybit_goes_down_and_once_when_it_is_back()
+    {
+        var settings = new BotSettings(Options.Create(new AppOptions { DataFolder = Path.GetTempPath() }));
+        var bybit = new SwitchBybit();
+        var p = new OffsetCandleProvider(new LiveDemo(new DemoCandleProvider()), settings, new BybitProvider(new HttpClient(bybit)));
+        await p.GetM15Async("BTC/USD", 10, CancellationToken.None);
+        Assert.Equal("Bybit", p.SourceOf("BTC/USD"));
+        Assert.Empty(p.TakeNotices());
+
+        bybit.Down = true;
+        await p.GetM15Async("BTC/USD", 10, CancellationToken.None);   // one failure: maybe just slow, no message yet
+        Assert.Equal("normal", p.SourceOf("BTC/USD"));
+        Assert.Empty(p.TakeNotices());
+        await p.GetM15Async("BTC/USD", 10, CancellationToken.None);   // second failure in a row: down
+        var down = Assert.Single(p.TakeNotices());
+        Assert.Contains("Bybit در دسترس نیست", down);
+        Assert.Contains("BTCUSDT", down);
+        Assert.Contains("HTTP 403", down);
+        await p.GetM15Async("BTC/USD", 10, CancellationToken.None);
+        Assert.Empty(p.TakeNotices());                                 // not again while it stays down
+
+        bybit.Down = false;
+        await p.GetM15Async("BTC/USD", 10, CancellationToken.None);
+        Assert.Contains("دوباره در دسترس", Assert.Single(p.TakeNotices()));
+        Assert.Equal("Bybit", p.SourceOf("BTC/USD"));
+        await p.GetM15Async("XAG/USD", 10, CancellationToken.None);
+        Assert.Equal("normal", p.SourceOf("XAG/USD"));                 // silver never asks Bybit
+    }
+
+    [Fact]
+    public void Status_says_why_a_market_has_no_signal()
+    {
+        var s = new SignalSettings { MinScore = 70, KillzoneOnly = true };
+        static string T(DateTime t) => t.ToString("HH:mm");
+        var friday = new DateTime(2026, 12, 4, 18, 0, 0, DateTimeKind.Utc);   // 13:00 New York: between killzones
+        var trends = new EngineResult(null, "H1_NOT_ALIGNED", "M15_NOT_ALIGNED", null, Direction.Bullish, Direction.Bearish, Direction.Bearish);
+        var text = TelegramBot.MarketWhy("BTC/USD", trends, new Candle(friday, 1, 2, 0.5, 45762.5), "Bybit", false, friday, s, T);
+        Assert.Contains("BTCUSDT", text);
+        Assert.Contains("45762.5", text);
+        Assert.Contains("(Bybit)", text);
+        Assert.Contains("روندها با هم یکی نیستند", text);
+        Assert.Contains("کیل‌زون بعدی: کیل‌زون لندن از 07:00", text);     // 02:00 New York = 07:00 UTC
+
+        var low = new EngineResult(null, "LOW_SCORE:60", "NO_FRESH_BREAK", null, null, null, null);
+        Assert.Contains("امتیاز 60 از ۱۰۰ است؛ حداقل 70", TelegramBot.MarketWhy("BTC/USD", low, null, null, false, friday, s, T));
+        Assert.Contains("کیل‌زون لندن یا نیویورک", TelegramBot.MarketWhy("BTC/USD",
+            new EngineResult(null, "NOT_KILLZONE", "H1_NOT_ALIGNED", null, null, null, null), null, null, false, friday, s, T));
+        Assert.Contains("خبر", TelegramBot.MarketWhy("BTC/USD", new EngineResult(null, null, null, "NEWS", null, null, null), null, null, false, friday, s, T));
+        var open = TelegramBot.MarketWhy("BTC/USD", trends, null, null, true, friday, s, T);
+        Assert.Contains("سیگنال باز دارد", open);
+        Assert.DoesNotContain("خرید:", open);
+        Assert.Contains("کیل‌زون نیویورک", TelegramBot.MarketWhy("BTC/USD", trends, null, null, false, new DateTime(2026, 12, 5, 13, 0, 0, DateTimeKind.Utc), s, T));
+    }
+
     /// <summary>The demo source, but not marked as demo (Bybit is skipped for demo data).</summary>
     private sealed class LiveDemo(ICandleProvider inner) : ICandleProvider
     {

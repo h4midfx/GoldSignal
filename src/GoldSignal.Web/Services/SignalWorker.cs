@@ -15,6 +15,8 @@ public sealed class MarketState
     public RiskStatus? Risk { get; set; }
     /// <summary>The last check of the other live markets (BTC…), for «⏰ next signal».</summary>
     public Dictionary<string, EngineResult> OtherResults { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Phase 155: the last price of the other live markets (BTC…), for «📊 status».</summary>
+    public Dictionary<string, Candle> OtherLast { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -102,6 +104,11 @@ public sealed class SignalWorker(
                 try { markets[symbol] = await provider.GetM15Async(symbol, 1500, ct); }
                 catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Could not load prices for {Symbol}", symbol); }
             }
+            lock (state.OtherResults)
+                foreach (var (symbol, c) in markets)
+                    if (!symbol.Equals(MainSymbol, StringComparison.OrdinalIgnoreCase) && c.Count > 0) state.OtherLast[symbol] = c[^1];
+            if (provider is OffsetCandleProvider offset) // Phase 156: Bybit down / back
+                foreach (var notice in offset.TakeNotices()) await telegram.SendTextAsync(notice, ct);
 
             foreach (var sig in store.GetOpen())
             {
