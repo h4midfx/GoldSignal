@@ -79,6 +79,7 @@ public sealed class SignalWorker(
             var now = DateTime.UtcNow;
             if (uptime.StartupMessage(now) is { } offline) await telegram.SendTextAsync(offline, ct);
             uptime.Beat(now);
+            if (uptime.WatchdogNotice(now) is { } watchdog) await telegram.SendTextAsync(watchdog, ct); // Phase 157
             if (uptime.DailyBackup(now) is { } backupDir && options.Value.BackupToTelegram)
             {
                 try { await uptime.SendAsync(telegram, UptimeService.Zip(backupDir), now, ct); }

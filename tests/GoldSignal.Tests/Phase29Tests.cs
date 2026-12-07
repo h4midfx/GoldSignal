@@ -19,6 +19,28 @@ public class Phase29Tests : IDisposable
     }
 
     [Fact]
+    public void Admin_hears_once_when_the_watchdog_stops_and_once_when_it_is_back()
+    {
+        var options = Options.Create(new AppOptions { DataFolder = _dir });
+        var file = Path.Combine(_dir, "watchdog-alive.txt");
+        var uptime = new UptimeService(new SignalStore(options), new BotSettings(options), options, NullLogger<UptimeService>.Instance)
+        {
+            WatchdogFile = file,
+        };
+        var now = DateTime.UtcNow;
+        Assert.Null(uptime.WatchdogNotice(now));                       // started without the watchdog: quiet
+        File.WriteAllText(file, "x");
+        File.SetLastWriteTimeUtc(file, now.AddMinutes(-1));
+        Assert.Null(uptime.WatchdogNotice(now));                       // fresh
+        File.SetLastWriteTimeUtc(file, now.AddMinutes(-12));
+        Assert.Contains("watchdog", uptime.WatchdogNotice(now));
+        Assert.Null(uptime.WatchdogNotice(now.AddMinutes(15)));        // not again
+        File.SetLastWriteTimeUtc(file, now);
+        Assert.Contains("دوباره کار می‌کند", uptime.WatchdogNotice(now));
+        Assert.Null(uptime.WatchdogNotice(now));
+    }
+
+    [Fact]
     public void Backup_zip_has_the_data_but_never_the_token()
     {
         var options = Options.Create(new AppOptions { DataFolder = _dir });

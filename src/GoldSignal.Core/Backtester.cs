@@ -33,7 +33,7 @@ public static class Backtester
 {
     public static BacktestResult Run(
         IReadOnlyList<Candle> m15, SignalSettings settings, int window = 400,
-        IProgress<double>? progress = null, CancellationToken ct = default)
+        IProgress<double>? progress = null, CancellationToken ct = default, string? symbol = null)
     {
         var trades = new List<Signal>();
         var keys = new HashSet<string>();
@@ -54,7 +54,7 @@ public static class Backtester
             }
 
             var now = slice[^1].TimeUtc.AddMinutes(15).AddSeconds(20);
-            var result = SignalEngine.Evaluate(slice, now, settings, null, isDemo: false);
+            var result = SignalEngine.Evaluate(slice, now, settings, null, isDemo: false, symbol); // crypto: all week
             if (result.Signal is not { } s || !keys.Add(s.SetupKey)) continue;
             s.Id = trades.Count + 1;
             trades.Add(s);

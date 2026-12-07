@@ -93,11 +93,37 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
                 sb.AppendLine($"🏆 بهترین: #{best.Id} {best.TradeR!.Value.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R | 📉 بدترین: #{worst.Id} {worst.TradeR!.Value.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R");
             }
         }
+        // Phase 158: each market on its own (gold, BTC…), this week and the last 30 days
+        if (MarketLines(counted) is { Length: > 0 } weekMarkets) sb.Append("\n📊 <b>هر بازار — این هفته</b>\n").Append(weekMarkets);
+        var month = store.GetAll().Where(s => !s.IsDemo && s.CreatedUtc >= nowUtc.AddDays(-30) && s.IsDoneForTrader && RiskRules.Counts(s)).ToList();
+        if (MarketLines(month) is { Length: > 0 } monthMarkets) sb.Append("\n📆 <b>هر بازار — ۳۰ روز گذشته</b>\n").Append(monthMarkets);
         var r = Risk(nowUtc);
-        sb.AppendLine($"💰 حساب: <b>{M(r.Equity)}</b> (کل: {Signed(r.TotalPnl)})\n");
+        sb.AppendLine($"\n💰 حساب: <b>{M(r.Equity)}</b> (کل: {Signed(r.TotalPnl)})\n");
         sb.Append(ScoreText());
         return sb.ToString();
     }
+
+    /// <summary>
+    /// Phase 158: one line per market — trades, win rate, total R, best and worst. Empty when there is only gold
+    /// (the totals above already say it all).
+    /// </summary>
+    public static string MarketLines(IReadOnlyList<Signal> counted)
+    {
+        var groups = counted.GroupBy(SignalTexts.DisplayMarket).OrderBy(g => g.Key == "XAUUSD" ? 0 : 1).ThenBy(g => g.Key).ToList();
+        if (groups.Count == 0 || groups.All(g => g.Key == "XAUUSD")) return "";
+        var sb = new StringBuilder();
+        foreach (var g in groups)
+        {
+            var list = g.ToList();
+            var wins = list.Count(s => s.TradeR > 0);
+            var sum = list.Sum(s => s.TradeR!.Value);
+            sb.AppendLine($"{(g.Key == "XAUUSD" ? "🟡" : "🪙")} {g.Key}: {list.Count} معامله، برد {100 * wins / list.Count}٪، " +
+                          $"<b>{R(sum)}</b> (بهترین {R(list.Max(s => s.TradeR!.Value))}، بدترین {R(list.Min(s => s.TradeR!.Value))})");
+        }
+        return sb.ToString();
+    }
+
+    private static string R(double r) => r.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture) + "R";
 
     /// <summary>Phase 34: the week's best finished winning signal (last 7 days), or null.</summary>
     public static Signal? BestOfWeek(IEnumerable<Signal> all, DateTime weekStartUtc) =>

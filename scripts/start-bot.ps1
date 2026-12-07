@@ -25,8 +25,13 @@ function Test-Bot {
     } catch { return $false }
 }
 
+# Phase 157: touched every minute; the bot tells you in Telegram when it gets old (the watchdog is gone).
+$alive = Join-Path $logDir "watchdog-alive.txt"
+function Set-Alive { Set-Content -Path $alive -Value (Get-Date).ToUniversalTime().ToString("o") -Encoding ascii }
+
 $restarts = 0
 while ($true) {
+    Set-Alive
     Write-Log "Building and starting GoldSignal on http://localhost:$Port ..."
     $proc = Start-Process -FilePath "dotnet" -ArgumentList @("run", "--project", "src/GoldSignal.Web", "-c", "Release", "--", "--urls", "http://localhost:$Port") `
         -NoNewWindow -PassThru
@@ -34,6 +39,7 @@ while ($true) {
     $failures = 0
     while (-not $proc.HasExited) {
         Start-Sleep -Seconds 60
+        Set-Alive
         if ($proc.HasExited) { break }
         if (((Get-Date) - $started).TotalMinutes -lt 3) { continue } # give the build and first run time
         if (Test-Bot) { $failures = 0 }

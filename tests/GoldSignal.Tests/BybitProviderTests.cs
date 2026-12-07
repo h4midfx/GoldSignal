@@ -138,6 +138,22 @@ public class BybitProviderTests
     }
 
     [Fact]
+    public void Weekly_report_splits_results_per_market()
+    {
+        static Signal S(string symbol, double r) => new() { Symbol = symbol, Status = SignalStatus.Closed, ResultR = r };
+        Assert.Equal("", ReportService.MarketLines([S("XAU/USD", 2), S("XAU/USD", -1)])); // only gold: nothing extra
+        Assert.Equal("", ReportService.MarketLines([]));
+        var text = ReportService.MarketLines([S("BTC/USD", -1), S("XAU/USD", 2), S("BTC/USD", 1.5), S("XAU/USD", -1)]);
+        var lines = text.Trim().Split('\n');
+        Assert.Equal(2, lines.Length);
+        Assert.StartsWith("🟡 XAUUSD: 2 معامله، برد 50٪", lines[0]);           // gold first
+        Assert.Contains("<b>+1R</b>", lines[0]);
+        Assert.StartsWith("🪙 BTCUSDT: 2 معامله، برد 50٪", lines[1]);
+        Assert.Contains("<b>+0.5R</b>", lines[1]);
+        Assert.Contains("بهترین +1.5R، بدترین -1R", lines[1]);
+    }
+
+    [Fact]
     public void Status_says_why_a_market_has_no_signal()
     {
         var s = new SignalSettings { MinScore = 70, KillzoneOnly = true };
