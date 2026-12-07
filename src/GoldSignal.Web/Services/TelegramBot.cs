@@ -31,6 +31,7 @@ public sealed class TelegramBot(
     PropBot propBot,
     UptimeService uptime,
     ICandleProvider prices,
+    QuickSignalService quick,
     ILogger<TelegramBot> log) : BackgroundService
 {
     private static readonly Dictionary<string, string> WhyDari = new()
@@ -61,6 +62,7 @@ public sealed class TelegramBot(
 
     internal const string Help =
         "🤖 <b>منو</b> — از دکمه‌های پایین استفاده کنید یا بنویسید:\n\n" +
+        "⚡ /quick — سیگنال سریع همین حالا (فقط برای شما)\n" +
         "📊 /status — تحلیل فعلی بازار\n" +
         "📈 /signal — آخرین سیگنال و وضعیت آن\n" +
         "⏰ /next — زمان بررسی بعدی و بهترین وقت سیگنال\n" +
@@ -93,11 +95,13 @@ public sealed class TelegramBot(
     private const string BtnBacktest = "🧪 بک‌تست";
     private const string BtnClose = "🔒 معامله را بستم";
     private const string BtnAnalysis = "📈 تحلیل نتایج";
+    private const string BtnQuick = "⚡ سیگنال سریع";
 
     internal static readonly string Keyboard = JsonSerializer.Serialize(new
     {
         keyboard = new[]
         {
+            new[] { new { text = BtnQuick } },
             new[] { new { text = BtnStatus }, new { text = BtnSignal } },
             new[] { new { text = BtnNext }, new { text = BtnNews } },
             new[] { new { text = BtnClose }, new { text = BtnAnalysis } },
@@ -347,6 +351,9 @@ public sealed class TelegramBot(
             case BtnMore:
                 await notifier.SendTextAsync("📊 <b>گزارش‌ها و فایل</b>", ct, MoreMenu());
                 return;
+            case BtnQuick or "/quick":
+                await QuickAsync(ct);
+                return;
         }
         if (AutoTradeBot.Button.Contains(trimmed))
         {
@@ -369,7 +376,7 @@ public sealed class TelegramBot(
     }
 
     private static bool IsKeyboardButton(string text) =>
-        text is BtnStatus or BtnSignal or BtnNext or BtnNews or BtnSessions or BtnHelp or BtnSettings or BtnRisk or BtnReport
+        text is BtnQuick or BtnStatus or BtnSignal or BtnNext or BtnNews or BtnSessions or BtnHelp or BtnSettings or BtnRisk or BtnReport
             or BtnBacktest or BtnClose or BtnAnalysis or BtnJournal or BtnSales or BtnMore || AutoTradeBot.Button.Contains(text);
 
     private static object B(string text, string data) => new { text, callback_data = data };
@@ -816,6 +823,66 @@ public sealed class TelegramBot(
         return sb.ToString();
     }
 
+    /// <summary>Phase 160: «⚡ quick signal» — computes right now and answers with a setup (plus chart) or why there is none.</summary>
+    private async Task QuickAsync(CancellationToken ct)
+    {
+        QuickResult r;
+        try { r = await quick.RunAsync(DateTime.UtcNow, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogWarning(ex, "Quick signal failed");
+            await notifier.SendTextAsync("❌ قیمت‌ها الان خوانده نشد. چند دقیقه بعد دوباره امتحان کنید.", ct, Keyboard);
+            return;
+        }
+        if (r.Signal is { } sig)
+        {
+            try
+            {
+                var s = options.Value.Signals;
+                var png = ChartImage.Render(r.Candles, sig, SmcOverview.Build(r.Candles, DateTime.UtcNow, s.SwingStrength, s.ProtectedStructure));
+                await notifier.SendPhotoAsync(png, $"⚡ Q#{sig.Id} XAUUSD {(sig.Side == Side.Buy ? "BUY" : "SELL")}", ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Quick signal chart failed"); }
+        }
+        await notifier.SendTextAsync(QuickText(r, options.Value.Signals.MinScore, settings.Time), ct, Keyboard);
+    }
+
+    /// <summary>Phase 160: the quick signal text (admin only, Dari).</summary>
+    public static string QuickText(QuickResult r, int normalMinScore, Func<DateTime, string> time)
+    {
+        var sb = new StringBuilder();
+        var price = r.Candles.Count > 0 ? r.Candles[^1].Close : (double?)null;
+        if (r.Signal is { } s)
+        {
+            var head = r.IsNew ? "⚡ <b>سیگنال سریع طلا</b>" : s.IsOpen ? "⚡ <b>سیگنال سریع باز</b> (هنوز تمام نشده)" : "⚡ <b>همان ستاپ قبلی</b>";
+            sb.AppendLine($"{head} — Q#{s.Id}");
+            sb.AppendLine($"{(s.Side == Side.Buy ? "🟢 خرید" : "🔴 فروش")} {(s.OrderType == OrderType.Market ? "مارکت" : "لیمیت")}");
+            sb.AppendLine($"ورود: <code>{P(s.Entry)}</code>");
+            sb.AppendLine($"حد ضرر: <code>{P(s.CurrentStop)}</code>");
+            sb.AppendLine($"حد سود ۱/۲/۳: <code>{P(s.Tp1)}</code> / <code>{P(s.Tp2)}</code> / <code>{P(s.Tp3)}</code>");
+            sb.AppendLine($"امتیاز: {s.Score}/100 (سیگنال معمولی: حداقل {normalMinScore})");
+            if (s.Score < normalMinScore) sb.AppendLine("⚠️ ضعیف‌تر از سیگنال معمولی؛ با حجم کمتر.");
+            sb.AppendLine();
+            sb.Append(Phases(s)).AppendLine(NextStep(s, price, time));
+        }
+        else
+        {
+            var e = r.Engine;
+            sb.AppendLine("⚡ <b>الان ستاپ سریعی نیست</b>");
+            if (price is { } p) sb.AppendLine($"قیمت: <code>{P(p)}</code>");
+            sb.AppendLine($"H4: {Trend(e.H4Trend)} | H1: {Trend(e.H1Trend)} | M15: {Trend(e.M15Trend)}");
+            sb.AppendLine($"خرید: {Why(e.BlockedReason ?? e.BuyReason)}");
+            sb.AppendLine($"فروش: {Why(e.BlockedReason ?? e.SellReason)}");
+            sb.Append("👉 ").AppendLine(Missing(e, QuickSignalService.QuickMinScore));
+        }
+        if (r.Blackout is { } b)
+            sb.AppendLine($"\n📰 <b>خبر مهم:</b> {WebUtility.HtmlEncode(b.Title)} ساعت {time(b.TimeUtc)} — قیمت ممکن است تند حرکت کند.");
+        var st = r.Stats;
+        sb.AppendLine($"\n📊 سیگنال‌های سریع تا حالا: {st.Given}، بسته {st.Closed}، برد {st.Wins}، جمع {st.TotalR.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R");
+        sb.Append("<i>فقط برای شما؛ برای اعضا فرستاده نمی‌شود. هر وقت روز، حداقل امتیاز ").Append(QuickSignalService.QuickMinScore).Append(".</i>");
+        return sb.ToString();
+    }
+
     /// <summary>Phase 155: one market's state in short — price, source, trends, buy/sell reason, killzone, what is missing.</summary>
     public static string MarketWhy(string symbol, EngineResult r, Candle? last, string? source, bool hasOpenSignal, DateTime nowUtc,
         SignalSettings s, Func<DateTime, string> time)
@@ -851,7 +918,7 @@ public sealed class TelegramBot(
     }
 
     /// <summary>The one thing that is missing for a signal, in plain words.</summary>
-    internal static string Missing(EngineResult r, int minScore)
+    public static string Missing(EngineResult r, int minScore)
     {
         if (r.Signal is not null) return "ستاپ آماده است ✅";
         if (r.BlockedReason is { } b) return b switch

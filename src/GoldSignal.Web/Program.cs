@@ -72,6 +72,7 @@ builder.Services.AddSingleton<AutoTrader>();
 builder.Services.AddSingleton<AutoTradeBot>();
 builder.Services.AddSingleton<PropBot>();
 builder.Services.AddSingleton<MyPage>();
+builder.Services.AddSingleton<QuickSignalService>();
 builder.Services.AddSingleton<ChartService>();
 builder.Services.AddSingleton<SignalWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SignalWorker>());

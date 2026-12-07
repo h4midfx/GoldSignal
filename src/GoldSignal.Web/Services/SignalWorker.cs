@@ -94,6 +94,7 @@ public sealed class SignalWorker(
             finally { await SendPriceNoticesAsync(ct); }
             await CheckHealthAsync(now, IsStale(candles, now) ? "STALE" : null, ct);
             shadow.Record(candles); // the shadow strategy is only recorded, never sent
+            services.GetService<QuickSignalService>()?.Step(candles); // Phase 160: follow open quick signals
             try { await subscribers.CheckPriceAlertsAsync(candles, now, ct); } // Phase 48
             catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Price alerts failed"); }
             var blackout = NewsFilter.ActiveBlackout(events, now, settings.NewsBlackoutBeforeMinutes, settings.NewsBlackoutAfterMinutes);
