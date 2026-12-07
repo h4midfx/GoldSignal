@@ -21,7 +21,9 @@ public static class SignalEngine
         OrderType Type, double Entry, double StopLoss, double Tp1, double Tp2, double Tp3,
         double ZoneTop, double ZoneBottom, int Score, List<string> Reasons, DateTime BreakTimeUtc);
 
-    public static EngineResult Evaluate(IReadOnlyList<Candle> m15, DateTime nowUtc, SignalSettings s, NewsEvent? newsBlackout, bool isDemo)
+    /// <param name="symbol">The market; crypto (BTC/ETH) is checked all week, everything else only in gold's trading hours.</param>
+    public static EngineResult Evaluate(IReadOnlyList<Candle> m15, DateTime nowUtc, SignalSettings s, NewsEvent? newsBlackout, bool isDemo,
+        string? symbol = null)
     {
         var h1 = CandleMath.Aggregate(m15, Timeframe.H1);
         var h4 = CandleMath.Aggregate(m15, Timeframe.H4);
@@ -32,10 +34,11 @@ public static class SignalEngine
         EngineResult Blocked(string why) => new(null, null, null, why, m15Trend, h1Trend, h4Trend);
 
         if (m15.Count < 100) return Blocked("NOT_ENOUGH_DATA");
-        if (!MarketClock.IsMarketOpen(nowUtc)) return Blocked("MARKET_CLOSED");
+        var allWeek = MarketClock.IsAlwaysOpen(symbol);
+        if (!allWeek && !MarketClock.IsMarketOpen(nowUtc)) return Blocked("MARKET_CLOSED");
         if (newsBlackout is not null) return Blocked("NEWS");
 
-        var killzone = MarketClock.Snapshot(nowUtc).ActiveKillzone;
+        var killzone = allWeek ? MarketClock.KillzoneByClock(nowUtc) : MarketClock.Snapshot(nowUtc).ActiveKillzone;
         var (buy, buyWhy) = EvaluateLong(m15, h1, h4, nowUtc, killzone, s);
         var (sell, sellWhy) = EvaluateLong(CandleMath.Mirror(m15), CandleMath.Mirror(h1), CandleMath.Mirror(h4), nowUtc, killzone, s);
 

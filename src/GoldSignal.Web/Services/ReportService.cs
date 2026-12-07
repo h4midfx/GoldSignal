@@ -180,7 +180,7 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
     {
         static string P(double x) => x.ToString("0.##", CultureInfo.InvariantCulture);
         var tp = s.TpHit >= 3 ? "TP3" : s.TpHit == 2 ? "TP2" : s.TpHit == 1 ? "TP1" : "";
-        return $"🏆 بهترین سیگنال این هفته — #{s.Id} {SignalTexts.Market(s)} {(s.Side == Side.Buy ? "خرید" : "فروش")}\n" +
+        return $"🏆 بهترین سیگنال این هفته — #{s.Id} {SignalTexts.DisplayMarket(s)} {(s.Side == Side.Buy ? "خرید" : "فروش")}\n" +
                $"ورود {P(s.Entry)} | حد ضرر {P(s.StopLoss)}{(tp.Length > 0 ? $" | {tp} رسید ✅" : "")}\n" +
                $"نتیجه: +{P(s.ResultR!.Value)}R (با ریسک ۱٪ ≈ +{P(s.ResultR.Value)}٪ روی حساب)\n" +
                "همهٔ سیگنال‌ها، برد و باخت، در گزارش هفته شمرده شده‌اند." +
@@ -206,7 +206,7 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
                 SignalStatus.Pending or SignalStatus.Active => "⏳ هنوز باز",
                 _ => "⚪ فعال نشد",
             };
-            sb.AppendLine($"#{s.Id} {SignalTexts.Market(s)} {side} — {result}");
+            sb.AppendLine($"#{s.Id} {SignalTexts.DisplayMarket(s)} {side} — {result}");
         }
         var closed = week.Where(s => s.Status == SignalStatus.Closed && s.ResultR is not null).ToList();
         if (closed.Count > 0)

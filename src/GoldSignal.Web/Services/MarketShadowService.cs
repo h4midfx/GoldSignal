@@ -90,7 +90,7 @@ public sealed class MarketShadowService(ICandleProvider provider, BotSettings bo
                 if (blackout is not null) changed |= SignalTracker.CancelPending(s, nowUtc, "news");
             }
             if (!_signals.Any(s => s.IsOpen && s.Symbol.Equals(symbol, StringComparison.OrdinalIgnoreCase)) &&
-                SignalEngine.Evaluate(candles, nowUtc, settings, blackout, isDemo).Signal is { } sig)
+                SignalEngine.Evaluate(candles, nowUtc, settings, blackout, isDemo, symbol).Signal is { } sig)
             {
                 sig.Symbol = symbol;
                 sig.SetupKey = symbol + ":" + sig.SetupKey;

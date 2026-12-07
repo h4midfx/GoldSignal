@@ -30,7 +30,6 @@ public sealed class TelegramBot(
     AutoTradeBot autoBot,
     PropBot propBot,
     UptimeService uptime,
-    CastleBot castle,
     ILogger<TelegramBot> log) : BackgroundService
 {
     private static readonly Dictionary<string, string> WhyDari = new()
@@ -319,7 +318,6 @@ public sealed class TelegramBot(
     private async Task AdminTextAsync(string text, long messageId, CancellationToken ct)
     {
         var adminId = long.Parse(options.Value.TelegramChatId, CultureInfo.InvariantCulture);
-        if (await castle.HandleTextAsync(adminId, messageId, text, ct)) return;
         if (await autoBot.HandleTextAsync(adminId, messageId, text, ct)) return;
         if (await propBot.HandleTextAsync(adminId, text, ct)) return;
         if (support.TakeAdminReply() is { } replyTo)
@@ -655,11 +653,6 @@ public sealed class TelegramBot(
         else if (data.StartsWith("at:") && await autoBot.HandleCallbackAsync(long.Parse(from, CultureInfo.InvariantCulture), data, ct) is { } autoNote)
         {
             note = autoNote;
-        }
-        else if (data.StartsWith("cs:") && await castle.HandleCallbackAsync(long.Parse(from, CultureInfo.InvariantCulture), data,
-                     cb.TryGetProperty("message", out var csMsg) && csMsg.TryGetProperty("message_id", out var csId) ? csId.GetInt64() : 0, ct) is { } castleNote)
-        {
-            note = castleNote;
         }
         else if (from == options.Value.TelegramChatId && data.StartsWith("cmd:"))
         {

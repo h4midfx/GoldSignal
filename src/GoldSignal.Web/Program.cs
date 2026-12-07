@@ -33,9 +33,12 @@ builder.Services.AddSingleton(sp => new FallbackCandleProvider(
     new YahooProvider(Client(sp, "prices")),
     sp.GetRequiredService<IOptions<AppOptions>>().Value.DataFolder, sp.GetRequiredService<ILogger<FallbackCandleProvider>>()));
 // The broker price offset wraps the real source.
+// BTC/ETH come from Bybit (BTCUSDT / ETHUSDT perpetual), the normal source being the fallback.
 builder.Services.AddSingleton<ICandleProvider>(sp => new OffsetCandleProvider(
     useRealData ? sp.GetRequiredService<FallbackCandleProvider>() : new DemoCandleProvider(),
-    sp.GetRequiredService<BotSettings>()));
+    sp.GetRequiredService<BotSettings>(),
+    useRealData ? new BybitProvider(Client(sp, "prices")) : null,
+    sp.GetRequiredService<ILogger<OffsetCandleProvider>>()));
 
 builder.Services.AddSingleton(sp => new NewsService(
     Client(sp, "news"), sp.GetRequiredService<IOptions<AppOptions>>(), sp.GetRequiredService<ILogger<NewsService>>()));
@@ -68,8 +71,6 @@ builder.Services.AddSingleton(sp => new AutoTradeStore(sp.GetRequiredService<IOp
 builder.Services.AddSingleton<AutoTrader>();
 builder.Services.AddSingleton<AutoTradeBot>();
 builder.Services.AddSingleton<PropBot>();
-builder.Services.AddSingleton<CastleBot>();
-builder.Services.AddHostedService(sp => sp.GetRequiredService<CastleBot>());
 builder.Services.AddSingleton<MyPage>();
 builder.Services.AddSingleton<ChartService>();
 builder.Services.AddSingleton<SignalWorker>();
@@ -357,7 +358,7 @@ api.MapGet("/public/status", async (UptimeService uptime, ReportService reports,
         curve = reports.PublicCurve().Select(p => new { timeUtc = p.TimeUtc, totalR = p.TotalR }),
         finished = real.Where(s => !s.IsOpen).OrderByDescending(s => s.Id).Take(30).Select(s => new
         {
-            s.Id, market = SignalTexts.Market(s), side = s.Side.ToString(), s.CreatedUtc, s.ClosedUtc, status = s.Status.ToString(),
+            s.Id, market = SignalTexts.DisplayMarket(s), side = s.Side.ToString(), s.CreatedUtc, s.ClosedUtc, status = s.Status.ToString(),
             s.ResultR, s.Entry, s.StopLoss, s.Tp1, s.Tp2, s.Tp3, s.PriceDigits,
         }),
     };

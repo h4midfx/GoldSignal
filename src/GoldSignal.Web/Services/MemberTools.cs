@@ -90,7 +90,7 @@ public static class MemberTools
             {
                 var result = s.Status == SignalStatus.Closed && s.ResultR is { } r ? (r > 0.05 ? "✅ " : r < -0.05 ? "❌ " : "➖ ") + R(r)
                     : s.IsOpen ? L(lang, "📈 باز", "📈 open") : L(lang, "⚪ فعال نشد", "⚪ not filled");
-                sb.AppendLine($"#{s.Id} {Market(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")} — {result}");
+                sb.AppendLine($"#{s.Id} {DisplayMarket(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")} — {result}");
             }
         }
         return sb.ToString();
@@ -178,7 +178,7 @@ public static class MemberTools
             foreach (var s in list)
             {
                 var result = s.Status == SignalStatus.Closed && s.ResultR is { } r ? R(r) : s.IsOpen ? L(lang, "باز", "open") : L(lang, "فعال نشد", "not filled");
-                sb.AppendLine($"#{s.Id} {Market(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")} — {result}");
+                sb.AppendLine($"#{s.Id} {DisplayMarket(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")} — {result}");
                 rows.Add([
                     new { text = $"#{s.Id} " + L(lang, "✅ گرفتم", "✅ Took"), callback_data = $"uj:t:{s.Id}" },
                     new { text = $"#{s.Id} " + L(lang, "❌ نگرفتم", "❌ Skipped"), callback_data = $"uj:s:{s.Id}" },
@@ -229,7 +229,7 @@ public static class MemberTools
         {
             var dir = s.Side == Side.Buy ? 1 : -1;
             var risk = Math.Abs(s.Entry - s.StopLoss);
-            sb.AppendLine($"\n<b>#{s.Id} {Market(s)} {(s.Side == Side.Buy ? "🟢 BUY" : "🔴 SELL")}{(s.OrderType == OrderType.Limit ? " LIMIT" : "")}</b>");
+            sb.AppendLine($"\n<b>#{s.Id} {DisplayMarket(s)} {(s.Side == Side.Buy ? "🟢 BUY" : "🔴 SELL")}{(s.OrderType == OrderType.Limit ? " LIMIT" : "")}</b>");
             sb.AppendLine($"Entry {P(s.Entry)} · SL {P(s.StopLoss)} · TP1 {P(s.Tp1)}");
             if (u is not null && s.Status == SignalStatus.Pending && SubscriberBot.PersonalLots(u, s) is { Lots: { } lots, Risk: { } money })   // Phase 123
                 sb.AppendLine(L(lang, $"📦 حجم شما: <b>{lots.ToString("0.##", CultureInfo.InvariantCulture)} لات</b> (ریسک {money.ToString("0.##", CultureInfo.InvariantCulture)}$)",
@@ -578,7 +578,7 @@ public static class MemberTools
     {
         string P(double v) => v.ToString(v >= 1000 ? "0.##" : "0.####", CultureInfo.InvariantCulture);
         var type = s.OrderType == OrderType.Market ? "" : " " + s.OrderType.ToString().ToUpperInvariant();
-        return $"{Market(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")}{type} {P(s.Entry)} SL {P(s.StopLoss)} TP1 {P(s.Tp1)} TP2 {P(s.Tp2)} TP3 {P(s.Tp3)}";
+        return $"{DisplayMarket(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")}{type} {P(s.Entry)} SL {P(s.StopLoss)} TP1 {P(s.Tp1)} TP2 {P(s.Tp2)} TP3 {P(s.Tp3)}";
     }
 
     // ---------------------------------------------------------------- Phase 77: quiet hours
@@ -624,7 +624,7 @@ public static class MemberTools
     public static string ShareUrl(Signal s, string inviteLink, string lang)
     {
         var r = (s.ResultR ?? 0).ToString("+0.#;-0.#;0", CultureInfo.InvariantCulture);
-        var text = L(lang, $"🟡 با سیگنال {Market(s)} #{s.Id} نتیجهٔ {r}R گرفتم. تو هم امتحان کن:", $"🟡 I made {r}R on the {Market(s)} signal #{s.Id}. Try it too:");
+        var text = L(lang, $"🟡 با سیگنال {DisplayMarket(s)} #{s.Id} نتیجهٔ {r}R گرفتم. تو هم امتحان کن:", $"🟡 I made {r}R on the {DisplayMarket(s)} signal #{s.Id}. Try it too:");
         return $"https://t.me/share/url?url={Uri.EscapeDataString(inviteLink)}&text={Uri.EscapeDataString(text)}";
     }
 
@@ -763,7 +763,7 @@ public static class MemberTools
 
     public static string ProgressText(Signal s, string note, string lang)
     {
-        var head = $"⏳ #{s.Id} {Market(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")}";
+        var head = $"⏳ #{s.Id} {DisplayMarket(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")}";
         if (note == "entry")
             return L(lang, $"{head} LIMIT — <b>قیمت نزدیک ورود است</b> ({s.Entry.ToString("0.##", CultureInfo.InvariantCulture)}).\nاگر سفارش لیمیت را هنوز نگذاشته‌اید، همین حالا بگذارید (با SL {s.StopLoss.ToString("0.##", CultureInfo.InvariantCulture)}).",
                            $"{head} LIMIT — <b>price is close to the entry</b> ({s.Entry.ToString("0.##", CultureInfo.InvariantCulture)}).\nIf you haven't placed the limit order yet, do it now (SL {s.StopLoss.ToString("0.##", CultureInfo.InvariantCulture)}).");

@@ -69,7 +69,7 @@ public static class AdminDashboard
         sb.Append(Card("وضعیت", alive ? "✅ زنده" : "⛔ بررسی کنید",
             age is { } x ? $"آخرین بررسی {x.TotalMinutes:0} دقیقه پیش" : "هنوز اجرا نشده", alive ? "ok" : "bad"));
         sb.Append(Card("قیمت طلا", d.Price is { } p ? P(p) : "—", d.LastError is { Length: > 0 } e ? "⚠️ " + H(e.Length > 80 ? e[..80] : e) : null, d.LastError is { Length: > 0 } ? "warn" : ""));
-        sb.Append(Card("سیگنال باز", d.Open.Count.ToString(CultureInfo.InvariantCulture), string.Join("، ", d.Open.Select(s => $"#{s.Id} {SignalTexts.Market(s)}"))));
+        sb.Append(Card("سیگنال باز", d.Open.Count.ToString(CultureInfo.InvariantCulture), string.Join("، ", d.Open.Select(s => $"#{s.Id} {SignalTexts.DisplayMarket(s)}"))));
         sb.Append(Card("کریپتو", H(d.LiveCrypto?.Replace("/", "") ?? "خاموش")));
         sb.Append(Card("منطقهٔ زمانی ربات", H(d.Zone)));
         sb.Append("</div>");
@@ -96,7 +96,7 @@ public static class AdminDashboard
         foreach (var s in d.Recent)
         {
             var result = s.ResultR is { } r ? $"<span class=\"{(r >= 0 ? "pos" : "neg")}\">{R(r)}R</span>" : "—";
-            sb.Append($"<tr><td>{s.Id}</td><td>{H(SignalTexts.Market(s))}</td><td>{(s.Side == Side.Buy ? "خرید" : "فروش")}</td><td>{P(s.Entry)}</td><td>{P(s.StopLoss)}</td>" +
+            sb.Append($"<tr><td>{s.Id}</td><td>{H(SignalTexts.DisplayMarket(s))}</td><td>{(s.Side == Side.Buy ? "خرید" : "فروش")}</td><td>{P(s.Entry)}</td><td>{P(s.StopLoss)}</td>" +
                       $"<td>{H(s.Status.ToString())}{(s.TpHit > 0 ? $" TP{s.TpHit}" : "")}</td><td>{result}</td><td>{s.SentTo.Count}</td>" +
                       $"<td>{d.Users.Count(u => u.Journal.TryGetValue(s.Id, out var t) && t)} / {d.Users.Count(u => u.Journal.TryGetValue(s.Id, out var t) && !t)}</td>" +
                       $"<td>{s.Ratings.Values.Count(v => v)} / {s.Ratings.Values.Count(v => !v)}</td></tr>");
@@ -141,7 +141,7 @@ public static class AdminDashboard
         new[] { new object?[] { "id", "created_utc", "market", "side", "order", "entry", "stop_loss", "tp1", "tp2", "tp3", "score", "status", "tp_hit", "result_r", "closed_utc", "close_reason", "sent_to", "took", "skipped", "thumbs_up", "thumbs_down" } }
         .Concat(signals.Where(s => !s.IsDemo).OrderBy(s => s.Id).Select(s => new object?[]
         {
-            s.Id, s.CreatedUtc, SignalTexts.Market(s), s.Side.ToString(), s.OrderType.ToString(), s.Entry, s.StopLoss, s.Tp1, s.Tp2, s.Tp3, s.Score,
+            s.Id, s.CreatedUtc, SignalTexts.DisplayMarket(s), s.Side.ToString(), s.OrderType.ToString(), s.Entry, s.StopLoss, s.Tp1, s.Tp2, s.Tp3, s.Score,
             s.Status.ToString(), s.TpHit, s.ResultR, s.ClosedUtc, s.CloseReason, s.SentTo.Count,
             users.Count(u => u.Journal.TryGetValue(s.Id, out var t) && t), users.Count(u => u.Journal.TryGetValue(s.Id, out var t) && !t),
             s.Ratings.Values.Count(v => v), s.Ratings.Values.Count(v => !v),

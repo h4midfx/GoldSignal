@@ -75,11 +75,11 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
     {
         var buy = s.Side == Side.Buy;
         var link = BotLink(botUsername);
-        return $"🔔 <b>سیگنال جدید {(buy ? "خرید 🟢" : "فروش 🔴")} {SignalTexts.Market(s)}</b> همین حالا برای اعضا فرستاده شد (امتیاز {s.Score}/100).\n" +
+        return $"🔔 <b>سیگنال جدید {(buy ? "خرید 🟢" : "فروش 🔴")} {SignalTexts.DisplayMarket(s)}</b> همین حالا برای اعضا فرستاده شد (امتیاز {s.Score}/100).\n" +
                "ورود، حد ضرر و حد سودها در ربات است" + (link.Length > 0 ? $": {link}" : ".") + "\n" +
                (trialSignals > 0 ? $"🎁 اعضای جدید {trialSignals} سیگنال آزمایشی رایگان می‌گیرند.\n" : "") +
                "نتیجهٔ این سیگنال (برد یا باخت) بعد از بسته شدن همین‌جا گذاشته می‌شود.\n\n" +
-               $"🔔 New {(buy ? "BUY" : "SELL")} {SignalTexts.Market(s)} signal sent to members." + (link.Length > 0 ? $" Get it: {link}" : "");
+               $"🔔 New {(buy ? "BUY" : "SELL")} {SignalTexts.DisplayMarket(s)} signal sent to members." + (link.Length > 0 ? $" Get it: {link}" : "");
     }
 
     /// <summary>
@@ -116,7 +116,7 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         var buy = s.Side == Side.Buy;
         var sb = new StringBuilder();
         if (s.IsDemo) sb.AppendLine("🧪 <b>دمو — قیمت‌ها واقعی نیستند، معامله نکنید</b>");
-        sb.AppendLine($"{(buy ? "🟢" : "🔴")} <b>سیگنال {(buy ? "خرید" : "فروش")} {(s.PriceDigits == 3 ? "نقره" : "طلا")} {SignalTexts.Market(s)}</b> — {(s.OrderType == OrderType.Market ? "مارکت" : "لیمیت")}");
+        sb.AppendLine($"{(buy ? "🟢" : "🔴")} <b>سیگنال {(buy ? "خرید" : "فروش")} {(s.PriceDigits == 3 ? "نقره" : "طلا")} {SignalTexts.DisplayMarket(s)}</b> — {(s.OrderType == OrderType.Market ? "مارکت" : "لیمیت")}");
         sb.AppendLine();
         var d = s.PriceDigits;
         sb.AppendLine($"ورود: <code>{P(s.Entry, d)}</code>");
@@ -193,7 +193,7 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         var side = s.Side == Side.Buy ? "خرید" : "فروش";
         var demo = s.IsDemo ? "🧪 دمو — " : "";
         var result = s.ResultR is { } r ? $"\nنتیجه: {r.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R" : "";
-        return $"{demo}سیگنال #{s.Id}{(s.PriceDigits == 3 ? " " + SignalTexts.Market(s) : "")} ({side} از {P(s.Entry, s.PriceDigits)})\n{text}{result}";
+        return $"{demo}سیگنال #{s.Id}{(s.PriceDigits == 3 ? " " + SignalTexts.DisplayMarket(s) : "")} ({side} از {P(s.Entry, s.PriceDigits)})\n{text}{result}";
     }
 
     /// <param name="channelBadge">Phase 72: the 30-day win-rate line, added to channel posts of finished signals.</param>

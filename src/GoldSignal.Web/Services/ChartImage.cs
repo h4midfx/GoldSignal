@@ -135,7 +135,7 @@ public static class ChartImage
         paint.Style = SKPaintStyle.Fill;
         paint.Color = s.Side == Side.Buy ? Up : Down;
         using var title = new SKFont(SKTypeface.FromFamilyName(null, SKFontStyle.Bold), 18);
-        canvas.DrawText($"{SignalTexts.Market(s)} M15  {(s.Side == Side.Buy ? "BUY" : "SELL")} {(s.OrderType == OrderType.Market ? "MARKET" : "LIMIT")}  #{s.Id}",
+        canvas.DrawText($"{SignalTexts.DisplayMarket(s)} M15  {(s.Side == Side.Buy ? "BUY" : "SELL")} {(s.OrderType == OrderType.Market ? "MARKET" : "LIMIT")}  #{s.Id}",
             left + 4, 26, SKTextAlign.Left, title, paint);
         paint.Color = Text;
         canvas.DrawText($"Score {s.Score}/100", left + plotW - 4, 26, SKTextAlign.Right, font, paint);

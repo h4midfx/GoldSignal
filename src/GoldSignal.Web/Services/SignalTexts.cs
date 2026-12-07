@@ -65,13 +65,18 @@ public static class SignalTexts
 
     public static string Market(Signal s) => string.IsNullOrEmpty(s.Symbol) ? "XAUUSD" : s.Symbol.Replace("/", "");
 
+    /// <summary>The name members see: crypto as the Bybit USDT perpetual it is priced from (BTCUSDT), others as <see cref="Market"/>.
+    /// (The MT5 feed keeps <see cref="Market"/>: brokers call it BTCUSD.)</summary>
+    public static string DisplayMarket(Signal s) =>
+        IsCrypto(s) && BybitProvider.TickerFor(s.Symbol) is { } t ? t : Market(s);
+
     /// <summary>The new-signal message for a subscriber. lots/riskMoney: from the user's own account size, if set.</summary>
     public static string NewSignal(Signal s, string lang, double? lots = null, double? riskMoney = null, string? expiresLocal = null)
     {
         var buy = s.Side == Side.Buy;
         var d = s.PriceDigits;
         var sb = new StringBuilder();
-        var market = Market(s);
+        var market = DisplayMarket(s);
         if (lang == "en")
         {
             sb.AppendLine($"{(buy ? "🟢" : "🔴")} <b>{(buy ? "BUY" : "SELL")} {market}</b> — {(s.OrderType == OrderType.Market ? "market" : "limit")}");
@@ -134,11 +139,11 @@ public static class SignalTexts
     {
         if (lang != "en") return TelegramNotifier.UpdateMessage(s, text);
         var result = s.ResultR is { } r ? $"\nResult: {r.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R" : "";
-        return $"Signal #{s.Id} {Market(s)} ({(s.Side == Side.Buy ? "buy" : "sell")} from {P(s.Entry, s.PriceDigits)})\n{text}{result}";
+        return $"Signal #{s.Id} {DisplayMarket(s)} ({(s.Side == Side.Buy ? "buy" : "sell")} from {P(s.Entry, s.PriceDigits)})\n{text}{result}";
     }
 
     /// <summary>"High-impact news soon" warning for someone holding an open trade.</summary>
     public static string NewsWarning(Signal s, string title, int minutes, string lang) => L(lang,
-        $"⏰ <b>خبر مهم دالر تا {minutes} دقیقه دیگر</b> ({WebUtility.HtmlEncode(title)})\n⚠️ معاملهٔ #{s.Id} {Market(s)} باز است؛ قیمت ممکن است تند حرکت کند. حد ضرر را چک کنید یا بخشی از سود را ببندید.",
-        $"⏰ <b>High-impact USD news in {minutes} minutes</b> ({WebUtility.HtmlEncode(title)})\n⚠️ Signal #{s.Id} {Market(s)} is still open; price can move fast. Check your stop loss or take some profit.");
+        $"⏰ <b>خبر مهم دالر تا {minutes} دقیقه دیگر</b> ({WebUtility.HtmlEncode(title)})\n⚠️ معاملهٔ #{s.Id} {DisplayMarket(s)} باز است؛ قیمت ممکن است تند حرکت کند. حد ضرر را چک کنید یا بخشی از سود را ببندید.",
+        $"⏰ <b>High-impact USD news in {minutes} minutes</b> ({WebUtility.HtmlEncode(title)})\n⚠️ Signal #{s.Id} {DisplayMarket(s)} is still open; price can move fast. Check your stop loss or take some profit.");
 }

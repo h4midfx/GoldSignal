@@ -1664,7 +1664,7 @@ public sealed class SubscriberBot(
                 SignalStatus.Pending or SignalStatus.Active => "⏳",
                 _ => "⚪",
             };
-            sb.AppendLine($"{icon} #{s.Id} {Market(s)} {settings.Date(s.CreatedUtc)} {(s.Side == Side.Buy ? L(lang, "خرید", "buy") : L(lang, "فروش", "sell"))} " +
+            sb.AppendLine($"{icon} #{s.Id} {DisplayMarket(s)} {settings.Date(s.CreatedUtc)} {(s.Side == Side.Buy ? L(lang, "خرید", "buy") : L(lang, "فروش", "sell"))} " +
                           $"{s.Entry.ToString("F" + s.PriceDigits, CultureInfo.InvariantCulture)} — {StatusText(s, lang)}");
         }
         if (closed.Count > 0)
@@ -1830,7 +1830,7 @@ public sealed class SubscriberBot(
                 SignalStatus.Active => L(lang, "📈 باز", "📈 open") + (s.TpHit > 0 ? $" (TP{s.TpHit} ✅)" : ""),
                 _ => L(lang, "⚪ فعال نشد", "⚪ not filled"),
             };
-            sb.AppendLine($"#{s.Id} {Market(s)} {side} — {result}");
+            sb.AppendLine($"#{s.Id} {DisplayMarket(s)} {side} — {result}");
         }
         var closed = today.Where(s => s.Status == SignalStatus.Closed && s.ResultR is not null && s.ClosedUtc >= dayStart).ToList();
         if (closed.Count > 0)
@@ -1838,7 +1838,7 @@ public sealed class SubscriberBot(
                                   $"\n<b>Today: {closed.Sum(s => s.ResultR!.Value).ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R</b> (at 1% risk ≈ the same in % of the account)"));
         var open = all.Where(s => !s.IsDemo && s.IsOpen && !today.Contains(s)).ToList();
         foreach (var s in open)
-            sb.AppendLine(L(lang, $"📌 هنوز باز از قبل: #{s.Id} {Market(s)}", $"📌 Still open from before: #{s.Id} {Market(s)}"));
+            sb.AppendLine(L(lang, $"📌 هنوز باز از قبل: #{s.Id} {DisplayMarket(s)}", $"📌 Still open from before: #{s.Id} {DisplayMarket(s)}"));
         var tomorrow = settings.ToLocal(nowUtc).Date.AddDays(1);
         if (tomorrow.DayOfWeek == DayOfWeek.Saturday) tomorrow = tomorrow.AddDays(2);
         var news = events.Where(e => NewsFilter.IsHighImpactUsd(e) && settings.ToLocal(e.TimeUtc).Date == tomorrow).ToList();
@@ -2357,8 +2357,8 @@ public sealed class SubscriberBot(
                 {
                     subs.Change(user.ChatId, s => s.LossStopNoticeFor = day);
                     await tg.SendToAsync(user.ChatId, L(lang,
-                        $"🛑 سیگنال جدید {Market(signal)} آمد، ولی امروز {MemberTools.LossStopAfter} باخت داشتید و «توقف روزانه» روشن است؛ امروز سیگنال دیگری نمی‌گیرید و از اعتبارتان چیزی کم نمی‌شود. فردا ادامه می‌دهیم. (خاموش کردن: ⚙️)",
-                        $"🛑 A new {Market(signal)} signal came, but you had {MemberTools.LossStopAfter} losses today and the daily stop is on; no more signals today and nothing is taken from your balance. We continue tomorrow. (Turn off: ⚙️)"),
+                        $"🛑 سیگنال جدید {DisplayMarket(signal)} آمد، ولی امروز {MemberTools.LossStopAfter} باخت داشتید و «توقف روزانه» روشن است؛ امروز سیگنال دیگری نمی‌گیرید و از اعتبارتان چیزی کم نمی‌شود. فردا ادامه می‌دهیم. (خاموش کردن: ⚙️)",
+                        $"🛑 A new {DisplayMarket(signal)} signal came, but you had {MemberTools.LossStopAfter} losses today and the daily stop is on; no more signals today and nothing is taken from your balance. We continue tomorrow. (Turn off: ⚙️)"),
                         ct, Kb(lang), silent: true);
                 }
                 continue;
@@ -2372,8 +2372,8 @@ public sealed class SubscriberBot(
                 {
                     subs.Change(user.ChatId, s => s.LastNoCreditNoticeUtc = now);
                     await tg.SendToAsync(user.ChatId, L(lang,
-                        $"🔔 <b>سیگنال جدید {Market(signal)} ({(signal.Side == Side.Buy ? "خرید" : "فروش")}) همین حالا برای اعضا فرستاده شد.</b>\nسیگنال شما تمام شده. برای گرفتن سیگنال‌های بعدی: /buy",
-                        $"🔔 <b>A new {Market(signal)} signal ({(signal.Side == Side.Buy ? "buy" : "sell")}) was just sent to members.</b>\nYou have no signals left. To get the next ones: /buy"), ct, Kb(lang));
+                        $"🔔 <b>سیگنال جدید {DisplayMarket(signal)} ({(signal.Side == Side.Buy ? "خرید" : "فروش")}) همین حالا برای اعضا فرستاده شد.</b>\nسیگنال شما تمام شده. برای گرفتن سیگنال‌های بعدی: /buy",
+                        $"🔔 <b>A new {DisplayMarket(signal)} signal ({(signal.Side == Side.Buy ? "buy" : "sell")}) was just sent to members.</b>\nYou have no signals left. To get the next ones: /buy"), ct, Kb(lang));
                 }
                 continue;
             }
@@ -2384,7 +2384,7 @@ public sealed class SubscriberBot(
                 if (!free && s.Credits == 0) s.OutOfCreditsUtc = now; // for the win-back message
                 s.SignalsReceived++;
             })!;
-            if (png.Length > 0 && !user.PhotoOff) await tg.SendPhotoToChatAsync(user.ChatId, png, $"{Market(signal)} {(signal.Side == Side.Buy ? "BUY" : "SELL")} #{signal.Id}", ct, silent: true);
+            if (png.Length > 0 && !user.PhotoOff) await tg.SendPhotoToChatAsync(user.ChatId, png, $"{DisplayMarket(signal)} {(signal.Side == Side.Buy ? "BUY" : "SELL")} #{signal.Id}", ct, silent: true);
             var note = (free || !sales.PayOnlyOnTp ? "" : L(lang, "\n\n💡 این سیگنال فقط وقتی حساب می‌شود که به TP1 برسد؛ وگرنه به حسابتان برمی‌گردد.",
                                                                  "\n\n💡 This signal only counts if it reaches TP1; otherwise you get it back.")) + (free ? "" : after.Credits switch
             {

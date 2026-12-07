@@ -112,8 +112,8 @@ public static class StrategyAdmin
         var live = settings.LiveCrypto;
         var sb = new StringBuilder(note is null ? "" : note + "\n\n");
         sb.AppendLine("🪙 <b>سیگنال کریپتو</b> — همیشه فقط <b>یک</b> ارز\n");
-        sb.AppendLine($"الان: <b>{(live is null ? "خاموش (فقط طلا)" : live.Replace("/", ""))}</b>");
-        sb.AppendLine("• همان استراتژی طلا، در همان ساعت‌ها (دوشنبه تا جمعه). حجم لات: ۱ لات = ۱ کوین.");
+        sb.AppendLine($"الان: <b>{(live is null ? "خاموش (فقط طلا)" : live.Replace("/", "") + "T")}</b>");
+        sb.AppendLine("• همان استراتژی طلا، ولی هر روز هفته (کریپتو آخر هفته هم باز است). قیمت از Bybit. حجم لات: ۱ لات = ۱ کوین.");
         sb.AppendLine("• هر سیگنال کریپتو مثل طلا یک سیگنال از اعتبار کاربر کم می‌کند (VIP رایگان).");
         sb.AppendLine("• هر کاربر در ⚙️ تنظیمات می‌تواند سیگنال کریپتو را برای خودش خاموش کند.");
         sb.AppendLine("• ترید خودکار از نماد BTC در 🤖 → «₿ BTC» استفاده می‌کند (پیش‌فرض BTCUSD).");
@@ -124,7 +124,7 @@ public static class StrategyAdmin
         }
         var rows = BotSettings.CryptoChoices.Select(c => new object[]
         {
-            new { text = (c.Equals(live, StringComparison.OrdinalIgnoreCase) ? "✅ " : "🪙 ") + c.Replace("/", ""), callback_data = $"cmd:/crypto {c}" },
+            new { text = (c.Equals(live, StringComparison.OrdinalIgnoreCase) ? "✅ " : "🪙 ") + c.Replace("/", "") + "T", callback_data = $"cmd:/crypto {c}" },
         }).Append([new { text = live is null ? "✅ خاموش" : "⛔ خاموش (فقط طلا)", callback_data = "cmd:/crypto off" }]).ToList();
         return (sb.ToString(), JsonSerializer.Serialize(new { inline_keyboard = rows }));
     }

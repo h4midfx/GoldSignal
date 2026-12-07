@@ -8,14 +8,3 @@ appsettings.Local.json
 publish/
 logs/
 
-# castle player: private login + runtime files
-castle/secrets_local.py
-castle/*.session
-castle/*.session-journal
-castle/*.log
-castle/control.json
-castle/status.json
-castle/events.jsonl
-castle/*.pid
-castle/*.tmp
-castle/__pycache__/

@@ -45,7 +45,7 @@ public static class TrackPage
                 : $"ورود {F(s.Entry)} · SL {F(s.StopLoss)}<br>TP {F(s.Tp1)} / {F(s.Tp2)} / {F(s.Tp3)}";
             var proof = s.IsOpen ? $"<code>{SignalProof.Short(s)}…</code>"
                 : $"<code class=\"c\">{H(SignalProof.Canonical(s))}</code><br><code class=\"h\" data-h=\"{SignalProof.Hash(s)}\">{SignalProof.Short(s)}…</code> <button>بررسی</button>";
-            sb.Append($"<tr><td>{s.Id}</td><td>{settings.Date(s.CreatedUtc)} {settings.Time(s.CreatedUtc)}</td><td>{H(SignalTexts.Market(s))} {(s.Side == Side.Buy ? "خرید" : "فروش")}</td>")
+            sb.Append($"<tr><td>{s.Id}</td><td>{settings.Date(s.CreatedUtc)} {settings.Time(s.CreatedUtc)}</td><td>{H(SignalTexts.DisplayMarket(s))} {(s.Side == Side.Buy ? "خرید" : "فروش")}</td>")
               .Append($"<td>{result}</td><td>{levels}</td><td>{proof}</td></tr>");
         }
         sb.Append($"</table><p class=\"m\">زمان‌ها به وقت {H(settings.Label)}. 1R = فاصلهٔ ورود تا حد ضرر، بعد از هزینهٔ معامله. نتیجهٔ گذشته تضمین آینده نیست. {settings.Date(nowUtc)} {settings.Time(nowUtc)}</p>")

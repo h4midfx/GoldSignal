@@ -158,7 +158,7 @@ public sealed class AiAssistant(IOptions<AppOptions> options, MarketState market
     {
         lock (_lock) if (_why.TryGetValue((s.Id, lang), out var cached)) return cached;
         var langName = lang switch { "en" => "English", "ps" => "Pashto", _ => "Dari (Afghan Persian)" };
-        var prompt = $"<signal>\n{SignalTexts.Market(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")} {s.OrderType}, entry {s.Entry}, stop {s.StopLoss}, " +
+        var prompt = $"<signal>\n{SignalTexts.DisplayMarket(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")} {s.OrderType}, entry {s.Entry}, stop {s.StopLoss}, " +
                      $"TP1 {s.Tp1}, TP2 {s.Tp2}, TP3 {s.Tp3}, score {s.Score}/100, reasons (codes of the SMC engine): {string.Join(", ", s.Reasons)}\n</signal>\n" +
                      $"<market_now>\n{MarketContext(DateTime.UtcNow)}\n</market_now>\n\n" +
                      $"Explain this signal to a beginner in {langName}: why the bot took it (what each reason means in simple words), " +
@@ -308,7 +308,7 @@ public sealed class AiAssistant(IOptions<AppOptions> options, MarketState market
         var open = signals.GetOpen().Where(s => !s.IsDemo).ToList();
         if (open.Count == 0) sb.AppendLine("Open bot signals: none");
         foreach (var s in open)
-            sb.AppendLine($"Open bot signal #{s.Id}: {SignalTexts.Market(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")} entry {s.Entry:0.##} SL {s.StopLoss:0.##} TP1 {s.Tp1:0.##} TP2 {s.Tp2:0.##} TP3 {s.Tp3:0.##}, status {s.Status}, TP hit {s.TpHit}");
+            sb.AppendLine($"Open bot signal #{s.Id}: {SignalTexts.DisplayMarket(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")} entry {s.Entry:0.##} SL {s.StopLoss:0.##} TP1 {s.Tp1:0.##} TP2 {s.Tp2:0.##} TP3 {s.Tp3:0.##}, status {s.Status}, TP hit {s.TpHit}");
         var recent = signals.GetRecent(10).Where(s => !s.IsDemo && s.Status == SignalStatus.Closed && s.ResultR is not null).Take(5).ToList();
         if (recent.Count > 0)
             sb.AppendLine("Last closed signals: " + string.Join(", ", recent.Select(s => $"#{s.Id} {s.ResultR!.Value.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R")));

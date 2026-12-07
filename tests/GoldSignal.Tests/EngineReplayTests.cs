@@ -90,5 +90,23 @@ public class EngineReplayTests(ITestOutputHelper output)
 
         var saturday = new DateTime(2026, 12, 5, 12, 0, 0, DateTimeKind.Utc);
         Assert.Equal("MARKET_CLOSED", SignalEngine.Evaluate(candles, saturday, new SignalSettings(), null, true).BlockedReason);
+        Assert.Equal("MARKET_CLOSED", SignalEngine.Evaluate(candles, saturday, new SignalSettings(), null, true, "XAG/USD").BlockedReason);
+        // crypto trades all week: Saturday is not closed for BTC/ETH
+        Assert.NotEqual("MARKET_CLOSED", SignalEngine.Evaluate(candles, saturday, new SignalSettings(), null, true, "BTC/USD").BlockedReason);
+        Assert.NotEqual("MARKET_CLOSED", SignalEngine.Evaluate(candles, saturday, new SignalSettings(), null, true, "ETH/USD").BlockedReason);
+    }
+
+    [Fact]
+    public void Crypto_killzones_count_on_the_weekend_too()
+    {
+        // Saturday 08:00 New York (13:00 UTC in winter) = New York killzone by the clock; gold has none (closed)
+        var saturday = new DateTime(2026, 12, 5, 13, 0, 0, DateTimeKind.Utc);
+        Assert.Equal("kz_newyork", MarketClock.KillzoneByClock(saturday));
+        Assert.Null(MarketClock.Snapshot(saturday).ActiveKillzone);
+        Assert.Equal("kz_london", MarketClock.KillzoneByClock(new DateTime(2026, 12, 6, 8, 0, 0, DateTimeKind.Utc)));
+        Assert.Null(MarketClock.KillzoneByClock(new DateTime(2026, 12, 6, 18, 0, 0, DateTimeKind.Utc)));
+        Assert.True(MarketClock.IsAlwaysOpen("BTC/USD"));
+        Assert.False(MarketClock.IsAlwaysOpen("XAU/USD"));
+        Assert.False(MarketClock.IsAlwaysOpen(null));
     }
 }

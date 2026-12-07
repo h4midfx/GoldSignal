@@ -53,7 +53,12 @@ public sealed class SignalWorker(
     {
         while (!ct.IsCancellationRequested)
         {
-            await RunOnceAsync(ct);
+            try { await RunOnceAsync(ct); }
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+            {
+                // an HttpClient timeout is an OperationCanceledException too; it must not stop the whole app
+                log.LogWarning("Signal run timed out ({Message}); trying again next run", ex.Message);
+            }
             var now = DateTime.UtcNow;
             var next = new DateTime(now.Ticks - now.Ticks % TimeSpan.FromMinutes(15).Ticks, DateTimeKind.Utc)
                 .AddMinutes(15).AddSeconds(20);
@@ -168,8 +173,8 @@ public sealed class SignalWorker(
             await TrySendSignalAsync(MainSymbol, result.Signal, candles, risk, day, now, ct);
             foreach (var (symbol, other) in markets.Where(m => !m.Key.Equals(MainSymbol, StringComparison.OrdinalIgnoreCase)))
             {
-                if (IsStale(other, now)) continue;
-                var otherResult = SignalEngine.Evaluate(other, now, settings, blackout, provider.IsDemo);
+                if (IsStale(other, now, MarketClock.IsAlwaysOpen(symbol))) continue;
+                var otherResult = SignalEngine.Evaluate(other, now, settings, blackout, provider.IsDemo, symbol);
                 lock (state.OtherResults) state.OtherResults[symbol] = otherResult;
                 await TrySendSignalAsync(symbol, otherResult.Signal, other, reports.Risk(now), day, now, ct);
             }
@@ -275,7 +280,7 @@ public sealed class SignalWorker(
         {
             // Phase 100: paused by the admin — tell the admin once a day that a setup was skipped.
             if (_sentToday.Add(day + ":paused:" + symbol))
-                await telegram.SendTextAsync($"⏸ ستاپ {SignalTexts.Market(signal)} پیدا شد ولی فرستاده نشد: سیگنال‌ها متوقف است. ادامه: 📊 → «⏸ توقف / ادامهٔ سیگنال‌ها».", ct);
+                await telegram.SendTextAsync($"⏸ ستاپ {SignalTexts.DisplayMarket(signal)} پیدا شد ولی فرستاده نشد: سیگنال‌ها متوقف است. ادامه: 📊 → «⏸ توقف / ادامهٔ سیگنال‌ها».", ct);
             return;
         }
         signal.Symbol = symbol;
@@ -285,7 +290,7 @@ public sealed class SignalWorker(
         {
             // Phase 39: the admin blocked this session / weekday after the weak-setup check.
             if (_sentToday.Add(day + ":weak:" + signal.SetupKey))
-                await telegram.SendTextAsync($"🧹 ستاپ {SignalTexts.Market(signal)} پیدا شد ولی فرستاده نشد: گروه بسته‌شده ({string.Join("، ", WeakSetups.Keys(signal).Where(blockedGroups.Contains).Select(WeakSetups.Label))}). باز کردن: 📊 → «🧹 ستاپ‌های ضعیف».", ct);
+                await telegram.SendTextAsync($"🧹 ستاپ {SignalTexts.DisplayMarket(signal)} پیدا شد ولی فرستاده نشد: گروه بسته‌شده ({string.Join("، ", WeakSetups.Keys(signal).Where(blockedGroups.Contains).Select(WeakSetups.Label))}). باز کردن: 📊 → «🧹 ستاپ‌های ضعیف».", ct);
             return;
         }
         if (!risk.CanTrade)
@@ -308,7 +313,7 @@ public sealed class SignalWorker(
         {
             var overview = SmcOverview.Build(candles, now, settings.SwingStrength, settings.ProtectedStructure);
             png = ChartImage.Render(candles, signal, overview);
-            await telegram.SendPhotoAsync(png, $"{SignalTexts.Market(signal)} {(signal.Side == Side.Buy ? "BUY" : "SELL")} #{signal.Id}", ct);
+            await telegram.SendPhotoAsync(png, $"{SignalTexts.DisplayMarket(signal)} {(signal.Side == Side.Buy ? "BUY" : "SELL")} #{signal.Id}", ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -388,8 +393,8 @@ public sealed class SignalWorker(
     /// True when the newest candle is more than an hour old although the market has been open for the last
     /// hour (the provider stopped sending prices, the API key ran out, …).
     /// </summary>
-    public static bool IsStale(IReadOnlyList<Candle> candles, DateTime nowUtc) =>
-        MarketClock.IsMarketOpen(nowUtc) && MarketClock.IsMarketOpen(nowUtc.AddHours(-1)) &&
+    public static bool IsStale(IReadOnlyList<Candle> candles, DateTime nowUtc, bool allWeek = false) =>
+        (allWeek || (MarketClock.IsMarketOpen(nowUtc) && MarketClock.IsMarketOpen(nowUtc.AddHours(-1)))) &&
         (candles.Count == 0 || nowUtc - candles[^1].TimeUtc > TimeSpan.FromMinutes(60));
 
     /// <summary>
