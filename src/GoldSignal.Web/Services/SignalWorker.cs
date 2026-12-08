@@ -278,13 +278,17 @@ public sealed class SignalWorker(
             ? SubscriberBot.ContractSize(s) : botSettings.Risk.ContractSize;
 
     /// <summary>
-    /// Sends a new setup of one market, unless that market already has an open signal (one at a time per market)
+    /// Sends a new setup of one market, unless that market already has MaxOpenPerMarket open signals
     /// or the prop rules say stop. The risk rules count open trades of all markets together.
     /// </summary>
     private async Task TrySendSignalAsync(string symbol, Signal? signal, IReadOnlyList<Candle> candles, RiskStatus risk, string day,
         DateTime now, CancellationToken ct)
     {
-        if (signal is null || store.GetOpen().Any(s => MarketOf(s).Equals(symbol, StringComparison.OrdinalIgnoreCase))) return;
+        if (signal is null) return;
+        // Phase 163: up to MaxOpenPerMarket open signals per market (was one), never two in the same direction from one setup.
+        var openHere = store.GetOpen().Where(s => MarketOf(s).Equals(symbol, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (openHere.Count >= Math.Max(1, options.Value.Signals.MaxOpenPerMarket) ||
+            openHere.Any(s => s.SetupKey.EndsWith(signal.SetupKey, StringComparison.Ordinal))) return;
         if (botSettings.SignalsPaused)
         {
             // Phase 100: paused by the admin — tell the admin once a day that a setup was skipped.
@@ -313,6 +317,8 @@ public sealed class SignalWorker(
         }
         signal.RiskMoney = risk.NextRiskMoney;
         signal.Lots = RiskRules.Lots(risk.NextRiskMoney, signal.Entry, signal.StopLoss, ContractSize(signal));
+        signal.Equity = risk.Equity;
+        signal.ContractSize = ContractSize(signal);
         if (!store.TryInsert(signal)) return;
         log.LogInformation("New {Symbol} {Side} {Type} signal #{Id} at {Entry} (score {Score})",
             symbol, signal.Side, signal.OrderType, signal.Entry, signal.Score, signal.Id);
@@ -366,6 +372,8 @@ public sealed class SignalWorker(
     public async Task SendWeeklyReportAsync(DateTime nowUtc, CancellationToken ct, IReadOnlyDictionary<string, IReadOnlyList<Candle>>? markets = null)
     {
         await telegram.SendTextAsync(reports.WeeklyReport(nowUtc), ct);
+        // Phase 162: fresh backtest each week; its result (with the 🩺 health line) is sent when it finishes.
+        reports.StartWeeklyBacktest();
         if (telegram.HasChannel && reports.PublicWeekText(nowUtc, TelegramNotifier.BotLink(await telegram.BotUsernameAsync(ct))) is { } post)
             await telegram.SendChannelAsync(post, ct);
         // Phase 34: the week's best signal with its chart, for the channel (only when it won; never invented).

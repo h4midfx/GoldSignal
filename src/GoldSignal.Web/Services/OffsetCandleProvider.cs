@@ -101,8 +101,9 @@ public sealed class OffsetCandleProvider(ICandleProvider inner, BotSettings sett
         Shift(Traded(await inner.GetCandlesAsync(interval, count, ct), TradedCandles.Minutes(interval)));
 
     // The backtest only needs price moves, not the exact level, so history is not shifted.
-    public Task<IReadOnlyList<Candle>> GetHistoryAsync(int requests, CancellationToken ct) =>
-        inner.GetHistoryAsync(requests, ct);
+    // Phase 165: but it gets the same candle filter as live (no weekend / holiday candles), else backtest and live disagree.
+    public async Task<IReadOnlyList<Candle>> GetHistoryAsync(int requests, CancellationToken ct) =>
+        Traded(await inner.GetHistoryAsync(requests, ct), 15);
 
     private IReadOnlyList<Candle> Shift(IReadOnlyList<Candle> candles)
     {

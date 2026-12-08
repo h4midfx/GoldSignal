@@ -96,7 +96,11 @@ app.UseForwardedHeaders(new ForwardedHeadersOptions
 });
 app.UseWebLogin();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+// Phase 165: always re-check page files (cheap, via ETag) so an update shows at once instead of an old cached app.js.
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache"
+});
 
 var api = app.MapGroup("/api");
 

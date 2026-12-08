@@ -47,6 +47,9 @@ public static class MarketClock
         symbol is not null && (symbol.StartsWith("BTC", StringComparison.OrdinalIgnoreCase) || symbol.StartsWith("ETH", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The London or New York killzone at this time by the clock alone, also when gold is closed (for crypto).</summary>
+    /// <summary>Phase 163: the hour (0-23) in New York.</summary>
+    public static int NyHour(DateTime utc) => TimeZoneInfo.ConvertTimeFromUtc(utc, NewYork).Hour;
+
     public static string? KillzoneByClock(DateTime nowUtc)
     {
         var ny = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, NewYork).TimeOfDay;

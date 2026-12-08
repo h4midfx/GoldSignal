@@ -36,11 +36,11 @@ public class QuickSignalTests : IDisposable
     [Fact]
     public void Quick_rules_are_any_time_and_a_lower_score()
     {
-        var normal = new SignalSettings { MinScore = 70, KillzoneOnly = true };
+        var normal = new SignalSettings { MinScore = 70, KillzoneOnly = false };
         var q = QuickSignalService.QuickSettings(normal);
-        Assert.False(q.KillzoneOnly);
+        Assert.True(q.KillzoneOnly);
         Assert.Equal(55, q.MinScore);
-        Assert.True(normal.KillzoneOnly);   // the normal settings are not touched
+        Assert.False(normal.KillzoneOnly);  // the normal settings are not touched
         Assert.Equal(70, normal.MinScore);
     }
 

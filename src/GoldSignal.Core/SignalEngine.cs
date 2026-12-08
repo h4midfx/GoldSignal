@@ -37,6 +37,7 @@ public static class SignalEngine
         var allWeek = MarketClock.IsAlwaysOpen(symbol);
         if (!allWeek && !MarketClock.IsMarketOpen(nowUtc)) return Blocked("MARKET_CLOSED");
         if (newsBlackout is not null) return Blocked("NEWS");
+        if (s.SkipHoursNy is { Length: > 0 } skip && skip.Contains(MarketClock.NyHour(nowUtc))) return Blocked("SKIP_HOUR");
 
         var killzone = allWeek ? MarketClock.KillzoneByClock(nowUtc) : MarketClock.Snapshot(nowUtc).ActiveKillzone;
         var (buy, buyWhy) = EvaluateLong(m15, h1, h4, nowUtc, killzone, s);
@@ -49,6 +50,15 @@ public static class SignalEngine
             signal = ToSignal(sell, Side.Sell, m15, nowUtc, s, isDemo);
 
         return new EngineResult(signal, buyWhy, sellWhy, null, m15Trend, h1Trend, h4Trend);
+    }
+
+    /// <summary>Phase 163: candle size in minutes (5 for M5 ...), the smallest gap among the last candles; 15 if unknown.</summary>
+    public static int BarMinutes(IReadOnlyList<Candle> candles)
+    {
+        var best = int.MaxValue;
+        for (var i = Math.Max(1, candles.Count - 10); i < candles.Count; i++)
+            best = Math.Min(best, (int)Math.Round((candles[i].TimeUtc - candles[i - 1].TimeUtc).TotalMinutes));
+        return best is > 0 and < int.MaxValue ? best : 15;
     }
 
     private static Signal ToSignal(Candidate c, Side side, IReadOnlyList<Candle> m15, DateTime nowUtc, SignalSettings s, bool isDemo)
@@ -72,7 +82,7 @@ public static class SignalEngine
             ZoneBottom = Round(side == Side.Buy ? c.ZoneBottom : -c.ZoneTop),
             Score = c.Score,
             Reasons = reasons,
-            ExpiresUtc = c.Type == OrderType.Limit ? lastCandle.AddMinutes(15 * (s.LimitExpiryCandles + 1)) : null,
+            ExpiresUtc = c.Type == OrderType.Limit ? lastCandle.AddMinutes(BarMinutes(m15) * (s.LimitExpiryCandles + 1)) : null,
             IsDemo = isDemo,
             Status = c.Type == OrderType.Market ? SignalStatus.Active : SignalStatus.Pending,
             CurrentStop = Round(k * c.StopLoss),
@@ -80,7 +90,8 @@ public static class SignalEngine
         };
     }
 
-    private static double Round(double price) => Math.Round(price, 2);
+    /// <summary>Gold/BTC to cents; Phase 163: forex (price under 20) to 5 digits, silver/JPY-size prices to 3.</summary>
+    private static double Round(double price) => Math.Round(price, Math.Abs(price) < 20 ? 5 : Math.Abs(price) < 200 ? 3 : 2);
 
     private static (Candidate?, string) EvaluateLong(
         IReadOnlyList<Candle> m15, IReadOnlyList<Candle> h1, IReadOnlyList<Candle> h4, DateTime nowUtc, string? killzone, SignalSettings s)
@@ -146,13 +157,20 @@ public static class SignalEngine
         else return (null, "NO_ENTRY_ZONE");
 
         // 5. Stop loss beyond the swept low.
-        var buffer = Math.Max(atr * s.SlBufferAtr, 0.3);
+        // At least $0.30 on gold/BTC; Phase 163: one pip-ish (0.01%) on small prices like EUR/USD.
+        var buffer = Math.Max(atr * s.SlBufferAtr, Math.Abs(close) > 500 ? 0.3 : Math.Abs(close) * 0.0001);
         var sl = legLow - buffer;
 
         OrderType type;
         if (close <= zoneTop)
         {
             if (close <= sl + buffer) return (null, "INVALIDATED");
+            type = OrderType.Market;
+            entry = close;
+        }
+        else if (s.EntryMode == "Market")
+        {
+            // Phase 165: enter now at the close instead of waiting for a pullback that may never come.
             type = OrderType.Market;
             entry = close;
         }

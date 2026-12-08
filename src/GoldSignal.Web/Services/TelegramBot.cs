@@ -844,11 +844,11 @@ public sealed class TelegramBot(
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Quick signal chart failed"); }
         }
-        await notifier.SendTextAsync(QuickText(r, options.Value.Signals.MinScore, settings.Time), ct, Keyboard);
+        await notifier.SendTextAsync(QuickText(r, options.Value.Signals.MinScore, settings.Time, settings.Risk.Balance, settings.Risk.ContractSize), ct, Keyboard);
     }
 
     /// <summary>Phase 160: the quick signal text (admin only, Dari).</summary>
-    public static string QuickText(QuickResult r, int normalMinScore, Func<DateTime, string> time)
+    public static string QuickText(QuickResult r, int normalMinScore, Func<DateTime, string> time, double equity = 0, double contract = 100)
     {
         var sb = new StringBuilder();
         var price = r.Candles.Count > 0 ? r.Candles[^1].Close : (double?)null;
@@ -862,6 +862,7 @@ public sealed class TelegramBot(
             sb.AppendLine($"حد سود ۱/۲/۳: <code>{P(s.Tp1)}</code> / <code>{P(s.Tp2)}</code> / <code>{P(s.Tp3)}</code>");
             sb.AppendLine($"امتیاز: {s.Score}/100 (سیگنال معمولی: حداقل {normalMinScore})");
             if (s.Score < normalMinScore) sb.AppendLine("⚠️ ضعیف‌تر از سیگنال معمولی؛ با حجم کمتر.");
+            sb.Append(TelegramNotifier.LotTable(equity, s.Entry, s.CurrentStop, contract));
             sb.AppendLine();
             sb.Append(Phases(s)).AppendLine(NextStep(s, price, time));
         }
@@ -879,7 +880,7 @@ public sealed class TelegramBot(
             sb.AppendLine($"\n📰 <b>خبر مهم:</b> {WebUtility.HtmlEncode(b.Title)} ساعت {time(b.TimeUtc)} — قیمت ممکن است تند حرکت کند.");
         var st = r.Stats;
         sb.AppendLine($"\n📊 سیگنال‌های سریع تا حالا: {st.Given}، بسته {st.Closed}، برد {st.Wins}، جمع {st.TotalR.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R");
-        sb.Append("<i>فقط برای شما؛ برای اعضا فرستاده نمی‌شود. هر وقت روز، حداقل امتیاز ").Append(QuickSignalService.QuickMinScore).Append(".</i>");
+        sb.Append("<i>فقط برای شما؛ برای اعضا فرستاده نمی‌شود. فقط در کیل‌زون لندن و نیویورک، حداقل امتیاز ").Append(QuickSignalService.QuickMinScore).Append(".</i>");
         return sb.ToString();
     }
 

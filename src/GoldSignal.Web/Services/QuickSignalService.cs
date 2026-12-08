@@ -32,7 +32,7 @@ public sealed class QuickSignalService(ICandleProvider provider, NewsService new
     public static SignalSettings QuickSettings(SignalSettings normal)
     {
         var s = JsonSerializer.Deserialize<SignalSettings>(JsonSerializer.Serialize(normal))!;
-        s.KillzoneOnly = false;
+        s.KillzoneOnly = true; // Phase 164: outside the killzones the backtest lost money (score 55: about -10R)
         s.MinScore = Math.Min(normal.MinScore, QuickMinScore);
         return s;
     }

@@ -470,12 +470,39 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
             foreach (var m in b.Months)
                 sb.AppendLine($"{(m.R >= 0 ? "🟢" : "🔴")} {m.Month}: {m.Trades} معامله، {m.R.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R");
         }
+        if (Health(b) is { Length: > 0 } health) sb.Append('\n').AppendLine(health);
         if (backtest.FinishedUtc is { } f) sb.AppendLine($"\nاجرا شده: {settings.Date(f)} {settings.Time(f)}");
         sb.AppendLine("💸 هزینهٔ اسپرد و کمیسیون کم شده است.");
         sb.AppendLine("⚠️ نتیجهٔ گذشته تضمین آینده نیست. توقف خبری در بک‌تست حساب نشده.");
         sb.Append("دوباره اجرا: <code>/backtest run</code>");
         return sb.ToString();
     }
+
+    /// <summary>
+    /// Phase 162: is the strategy still working? The last 3 months of the backtest next to the whole run.
+    /// Empty when there are too few months.
+    /// </summary>
+    public static string Health(BacktestResult b, int recentMonths = 3)
+    {
+        if (b.Months.Count < recentMonths + 2 || b.Closed == 0) return "";
+        var recent = b.Months.TakeLast(recentMonths).ToList();
+        var trades = recent.Sum(m => m.Trades);
+        var r = recent.Sum(m => m.R);
+        var perMonth = b.TotalR / b.Months.Count;
+        var inv = CultureInfo.InvariantCulture;
+        var line = $"🩺 <b>سلامت استراتژی</b> (۳ ماه آخر): {trades} معامله، {r.ToString("+0.##;-0.##;0", inv)}R " +
+                   $"(میانگین هر ماه در کل: {perMonth.ToString("+0.##;-0.##;0", inv)}R)\n";
+        return line + (r < 0
+            ? "⚠️ استراتژی در ماه‌های اخیر ضرر داده. با ریسک کمتر کار کنید و تنظیمات را بررسی کنید."
+            : trades == 0
+                ? "😐 در ۳ ماه آخر معامله‌ای نبوده؛ بازار با شرایط استراتژی جور نبوده."
+                : r < perMonth * recentMonths / 2
+                    ? "🟡 هنوز سود می‌دهد ولی ضعیف‌تر از همیشه."
+                    : "✅ استراتژی هنوز خوب کار می‌کند.");
+    }
+
+    /// <summary>Phase 162: re-runs the backtest once a week so the health line stays fresh; the result is sent when done.</summary>
+    public bool StartWeeklyBacktest() => backtest.Start();
 
     private static string Bar(double used, double limit)
     {

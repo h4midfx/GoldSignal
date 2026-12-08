@@ -125,7 +125,8 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         sb.AppendLine($"حد سود ۲: <code>{P(s.Tp2, d)}</code> (بستن ۳۰٪)");
         sb.AppendLine($"حد سود ۳: <code>{P(s.Tp3, d)}</code> (بستن ۲۰٪)");
         if (!forChannel && s.Lots is { } lots && s.RiskMoney is { } money)
-            sb.AppendLine($"📦 حجم پیشنهادی: <b>{lots.ToString("0.00", CultureInfo.InvariantCulture)} لات</b> (ریسک {money.ToString("0.00", CultureInfo.InvariantCulture)}$)");
+            sb.AppendLine(LotLine(lots, money, s));
+        if (!forChannel && LotTable(s) is { Length: > 0 } table) sb.Append(table);
         sb.AppendLine($"امتیاز: {s.Score}/100");
         sb.AppendLine();
         sb.AppendLine("دلایل:");
@@ -136,6 +137,53 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         sb.AppendLine("⚠️ این مشورهٔ مالی نیست. همیشه ریسک را مدیریت کنید.");
         return sb.ToString();
     }
+
+    /// <summary>
+    /// Phase 161: lots for each risk step from the account size in the settings, e.g. "0.50 لات = ۰.۵٪ (50$)".
+    /// Empty for old signals without the account size.
+    /// </summary>
+    public static string LotTable(Signal s)
+    {
+        if (s.Equity is not { } equity || s.ContractSize is not { } contract) return "";
+        return LotTable(equity, s.Entry, s.StopLoss, contract);
+    }
+
+    /// <summary>Phase 161: the lot / risk table for any entry and stop.</summary>
+    public static string LotTable(double equity, double entry, double stopLoss, double contract)
+    {
+        if (equity <= 0) return "";
+        var rows = RiskRules.LotLadder(equity, entry, stopLoss, contract);
+        var inv = CultureInfo.InvariantCulture;
+        var sb = new StringBuilder();
+        sb.AppendLine($"📊 لات و ریسک (حساب {equity.ToString("#,0", inv)}$):");
+        foreach (var (pct, lots, money) in rows)
+            sb.AppendLine($"• <code>{lots.ToString("0.00", inv)}</code> لات = {pct.ToString("0.##", inv)}٪ ریسک ({money.ToString("0.##", inv)}$)");
+        // Phase 165: say why the small steps are missing (even 0.01 lot risks more).
+        if (rows.Count < RiskRules.LadderPercents.Length)
+        {
+            var minRisk = Math.Round(Math.Abs(entry - stopLoss) * contract * 0.01, 2);
+            sb.AppendLine($"• کمترین حجم <code>0.01</code> لات = {(minRisk / equity * 100).ToString("0.##", inv)}٪ ریسک ({minRisk.ToString("0.##", inv)}$)");
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// The suggested lot line. Phase 165: when even 0.01 lot risks more than the set money it used to say "0.00 lots";
+    /// now it says 0.01 is the smallest and what it really risks.
+    /// </summary>
+    public static string LotLine(double lots, double money, Signal s)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        if (lots >= 0.01)
+            return $"📦 حجم پیشنهادی: <b>{lots.ToString("0.00", inv)} لات</b> (ریسک {money.ToString("0.00", inv)}$)";
+        var minRisk = MinLotRisk(s);
+        var pct = s.Equity is > 0 ? $" = {(minRisk / s.Equity.Value * 100).ToString("0.##", inv)}٪ حساب" : "";
+        return $"📦 حجم پیشنهادی: <b>0.01 لات</b> (کمترین حجم)\n⚠️ حتی 0.01 لات {minRisk.ToString("0.00", inv)}$ ریسک دارد{pct}، " +
+               $"بیشتر از {money.ToString("0.00", inv)}$ تنظیم‌شده. با احتیاط یا این را رد کنید.";
+    }
+
+    /// <summary>Phase 165: money lost at the stop with the smallest lot (0.01).</summary>
+    public static double MinLotRisk(Signal s) => Math.Round(Math.Abs(s.Entry - s.StopLoss) * (s.ContractSize ?? 100) * 0.01, 2);
 
     /// <summary>"I took it" / "I skipped it" buttons under a signal.</summary>
     public static string JournalButtons(long id) => System.Text.Json.JsonSerializer.Serialize(new
