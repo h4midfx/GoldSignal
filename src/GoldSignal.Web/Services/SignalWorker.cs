@@ -174,6 +174,16 @@ public sealed class SignalWorker(
 
             var risk = reports.Risk(now);
             var day = botSettings.Date(now);
+            // Phase 166: news scenarios an hour before an important USD release, and gold's reaction 15 minutes after.
+            foreach (var release in NewsScenario.Releases(events))
+            {
+                var until = (release.Key - now).TotalMinutes;
+                var key = day + ":news:" + release.Key.ToString("O");
+                if (until is > 0 and <= 60 && _sentToday.Add(key + ":before"))
+                    await telegram.SendTextAsync(NewsScenario.BeforeText(release, candles, settings, botSettings.Time), ct);
+                else if (until is <= -15 and > -60 && _sentToday.Add(key + ":after") && NewsScenario.AfterText(release, candles, botSettings.Time) is { } after)
+                    await telegram.SendTextAsync(after, ct);
+            }
             if (risk.DailyWarning && risk.CanTrade && _sentToday.Add(day + ":warn"))
                 await telegram.SendTextAsync(
                     $"⚠️ <b>هشدار ریسک</b>\n{ReportService.M(risk.DailyUsed)} از حد ضرر روزانهٔ {ReportService.M(risk.DailyLimit)} استفاده شده. امروز محتاط باشید.", ct);
