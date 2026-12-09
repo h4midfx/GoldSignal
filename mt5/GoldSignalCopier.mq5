@@ -15,6 +15,7 @@
 input string ApiUrl           = "http://127.0.0.1:5190/api/ea/signals"; // Feed URL (also add the site in Tools > Options > Expert Advisors > Allow WebRequest)
 input string ApiKey           = "";          // The EaKey from appsettings.Local.json
 input double RiskPercent      = 0.5;         // Risk per signal in % of equity
+input double MaxMinLotRiskPercent = 1.0;     // Small account: still open the smallest lot if it risks at most this % (0 = skip)
 input string GoldSymbol       = "XAUUSD";    // Your broker's gold symbol (e.g. XAUUSD, XAUUSD.r, GOLD)
 input string SilverSymbol     = "XAGUSD";    // Your broker's silver symbol
 input bool   AllowLiveAccount = false;       // Must be true to trade a REAL account (think twice)
@@ -186,8 +187,18 @@ int Volumes(const string sym, double entry, double stop, double &vol[], int &tpI
    double one = MathFloor(total / vStep) * vStep;
    if(one < vMin)
      {
-      Print("GoldSignalCopier: ", RiskPercent, "% risk is below the minimum lot for ", sym, "; signal skipped.");
-      return 0;
+      // Small account: the smallest lot risks more than RiskPercent. Open it anyway if it stays under MaxMinLotRiskPercent.
+      double equity  = AccountInfoDouble(ACCOUNT_EQUITY);
+      double minRisk = equity > 0 ? lossPerLot * vMin / equity * 100.0 : 999;
+      if(MaxMinLotRiskPercent <= 0 || minRisk > MaxMinLotRiskPercent)
+        {
+         Print("GoldSignalCopier: ", RiskPercent, "% risk is below the minimum lot for ", sym,
+               " (smallest lot risks ", DoubleToString(minRisk, 2), "%); signal skipped.");
+         return 0;
+        }
+      Print("GoldSignalCopier: opening the smallest lot ", DoubleToString(vMin, 2), " for ", sym,
+            ", it risks ", DoubleToString(minRisk, 2), "% (more than ", RiskPercent, "%).");
+      one = vMin;
      }
    ArrayResize(vol, 1);
    ArrayResize(tpIndex, 1);
