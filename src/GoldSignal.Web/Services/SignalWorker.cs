@@ -15,6 +15,8 @@ public sealed class MarketState
     public RiskStatus? Risk { get; set; }
     /// <summary>The last check of the other live markets (BTC…), for «⏰ next signal».</summary>
     public Dictionary<string, EngineResult> OtherResults { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>Phase 155: the last price of the other live markets (BTC…), for «📊 status».</summary>
+    public Dictionary<string, Candle> OtherLast { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -53,7 +55,12 @@ public sealed class SignalWorker(
     {
         while (!ct.IsCancellationRequested)
         {
-            await RunOnceAsync(ct);
+            try { await RunOnceAsync(ct); }
+            catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+            {
+                // an HttpClient timeout is an OperationCanceledException too; it must not stop the whole app
+                log.LogWarning("Signal run timed out ({Message}); trying again next run", ex.Message);
+            }
             var now = DateTime.UtcNow;
             var next = new DateTime(now.Ticks - now.Ticks % TimeSpan.FromMinutes(15).Ticks, DateTimeKind.Utc)
                 .AddMinutes(15).AddSeconds(20);
@@ -65,12 +72,14 @@ public sealed class SignalWorker(
     public async Task RunOnceAsync(CancellationToken ct)
     {
         await _runGate.WaitAsync(ct);
+        var dailyDone = false; // Phase 142
         try
         {
             var settings = options.Value.Signals;
             var now = DateTime.UtcNow;
             if (uptime.StartupMessage(now) is { } offline) await telegram.SendTextAsync(offline, ct);
             uptime.Beat(now);
+            if (uptime.WatchdogNotice(now) is { } watchdog) await telegram.SendTextAsync(watchdog, ct); // Phase 157
             if (uptime.DailyBackup(now) is { } backupDir && options.Value.BackupToTelegram)
             {
                 try { await uptime.SendAsync(telegram, UptimeService.Zip(backupDir), now, ct); }
@@ -85,6 +94,7 @@ public sealed class SignalWorker(
             finally { await SendPriceNoticesAsync(ct); }
             await CheckHealthAsync(now, IsStale(candles, now) ? "STALE" : null, ct);
             shadow.Record(candles); // the shadow strategy is only recorded, never sent
+            services.GetService<QuickSignalService>()?.Step(candles); // Phase 160: follow open quick signals
             try { await subscribers.CheckPriceAlertsAsync(candles, now, ct); } // Phase 48
             catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Price alerts failed"); }
             var blackout = NewsFilter.ActiveBlackout(events, now, settings.NewsBlackoutBeforeMinutes, settings.NewsBlackoutAfterMinutes);
@@ -96,6 +106,11 @@ public sealed class SignalWorker(
                 try { markets[symbol] = await provider.GetM15Async(symbol, 1500, ct); }
                 catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Could not load prices for {Symbol}", symbol); }
             }
+            lock (state.OtherResults)
+                foreach (var (symbol, c) in markets)
+                    if (!symbol.Equals(MainSymbol, StringComparison.OrdinalIgnoreCase) && c.Count > 0) state.OtherLast[symbol] = c[^1];
+            if (provider is OffsetCandleProvider offset) // Phase 156: Bybit down / back
+                foreach (var notice in offset.TakeNotices()) await telegram.SendTextAsync(notice, ct);
 
             foreach (var sig in store.GetOpen())
             {
@@ -105,10 +120,12 @@ public sealed class SignalWorker(
                 var changed = SignalTracker.Update(sig, marketCandles);
                 if (blackout is not null) changed |= SignalTracker.CancelPending(sig, now, "news");
                 // Phase 71: "almost at TP1" / "trail the stop" notes (once each) to the members who got the signal.
-                if (!changed && sig.Status == SignalStatus.Active && marketCandles.Count > 0
+                if (!changed && (sig.Status == SignalStatus.Active || (sig.Status == SignalStatus.Pending && now - sig.CreatedUtc > TimeSpan.FromMinutes(20))) && marketCandles.Count > 0
                     && MemberTools.ProgressNote(sig, marketCandles[^1].Close) is { } note)
                 {
-                    if (note == "tp1") sig.NearTp1Noted = true; else sig.NearTp3Noted = true;
+                    if (note == "entry") sig.NearEntryNoted = true;
+                    else if (note == "tp1") sig.NearTp1Noted = true;
+                    else sig.NearTp3Noted = true;
                     store.Update(sig);
                     await subscribers.SendProgressNoteAsync(sig, note, ct);
                 }
@@ -157,6 +174,16 @@ public sealed class SignalWorker(
 
             var risk = reports.Risk(now);
             var day = botSettings.Date(now);
+            // Phase 166: news scenarios an hour before an important USD release, and gold's reaction 15 minutes after.
+            foreach (var release in NewsScenario.Releases(events))
+            {
+                var until = (release.Key - now).TotalMinutes;
+                var key = day + ":news:" + release.Key.ToString("O");
+                if (until is > 0 and <= 60 && _sentToday.Add(key + ":before"))
+                    await telegram.SendTextAsync(NewsScenario.BeforeText(release, candles, settings, botSettings.Time), ct);
+                else if (until is <= -15 and > -60 && _sentToday.Add(key + ":after") && NewsScenario.AfterText(release, candles, botSettings.Time) is { } after)
+                    await telegram.SendTextAsync(after, ct);
+            }
             if (risk.DailyWarning && risk.CanTrade && _sentToday.Add(day + ":warn"))
                 await telegram.SendTextAsync(
                     $"⚠️ <b>هشدار ریسک</b>\n{ReportService.M(risk.DailyUsed)} از حد ضرر روزانهٔ {ReportService.M(risk.DailyLimit)} استفاده شده. امروز محتاط باشید.", ct);
@@ -165,8 +192,8 @@ public sealed class SignalWorker(
             await TrySendSignalAsync(MainSymbol, result.Signal, candles, risk, day, now, ct);
             foreach (var (symbol, other) in markets.Where(m => !m.Key.Equals(MainSymbol, StringComparison.OrdinalIgnoreCase)))
             {
-                if (IsStale(other, now)) continue;
-                var otherResult = SignalEngine.Evaluate(other, now, settings, blackout, provider.IsDemo);
+                if (IsStale(other, now, MarketClock.IsAlwaysOpen(symbol))) continue;
+                var otherResult = SignalEngine.Evaluate(other, now, settings, blackout, provider.IsDemo, symbol);
                 lock (state.OtherResults) state.OtherResults[symbol] = otherResult;
                 await TrySendSignalAsync(symbol, otherResult.Signal, other, reports.Risk(now), day, now, ct);
             }
@@ -177,7 +204,7 @@ public sealed class SignalWorker(
 
             if (botSettings.TryClaimDailyReport(now))
             {
-                await telegram.SendTextAsync(reports.DailyReport(now), ct);
+                await telegram.SendTextAsync(reports.DailyReport(now) + subscribers.AdminDigest(now, ai.UsageToday()), ct);
                 if (botSettings.ToLocal(now).DayOfWeek == DayOfWeek.Friday) await SendWeeklyReportAsync(now, ct, markets);
             }
             _sentToday.RemoveWhere(k => !k.StartsWith(day));
@@ -222,6 +249,7 @@ public sealed class SignalWorker(
                 }, ct);
             }
 
+            dailyDone = true;
             try { await subscribers.SendDailyMessagesAsync(now, events, ct); }
             catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Daily user messages failed"); }
         }
@@ -231,6 +259,12 @@ public sealed class SignalWorker(
             state.LastError = ex.Message;
             try { await CheckHealthAsync(DateTime.UtcNow, ex.Message, ct); }
             catch (Exception inner) when (inner is not OperationCanceledException) { log.LogWarning(inner, "Health alert failed"); }
+            // Phase 142: no prices must not stop reports, goal notes and update notes for members.
+            if (!dailyDone)
+            {
+                try { await subscribers.SendDailyMessagesAsync(DateTime.UtcNow, news.Events, ct); }
+                catch (Exception inner) when (inner is not OperationCanceledException) { log.LogWarning(inner, "Daily user messages failed"); }
+            }
         }
         finally
         {
@@ -254,13 +288,24 @@ public sealed class SignalWorker(
             ? SubscriberBot.ContractSize(s) : botSettings.Risk.ContractSize;
 
     /// <summary>
-    /// Sends a new setup of one market, unless that market already has an open signal (one at a time per market)
+    /// Sends a new setup of one market, unless that market already has MaxOpenPerMarket open signals
     /// or the prop rules say stop. The risk rules count open trades of all markets together.
     /// </summary>
     private async Task TrySendSignalAsync(string symbol, Signal? signal, IReadOnlyList<Candle> candles, RiskStatus risk, string day,
         DateTime now, CancellationToken ct)
     {
-        if (signal is null || store.GetOpen().Any(s => MarketOf(s).Equals(symbol, StringComparison.OrdinalIgnoreCase))) return;
+        if (signal is null) return;
+        // Phase 163: up to MaxOpenPerMarket open signals per market (was one), never two in the same direction from one setup.
+        var openHere = store.GetOpen().Where(s => MarketOf(s).Equals(symbol, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (openHere.Count >= Math.Max(1, options.Value.Signals.MaxOpenPerMarket) ||
+            openHere.Any(s => s.SetupKey.EndsWith(signal.SetupKey, StringComparison.Ordinal))) return;
+        if (botSettings.SignalsPaused)
+        {
+            // Phase 100: paused by the admin — tell the admin once a day that a setup was skipped.
+            if (_sentToday.Add(day + ":paused:" + symbol))
+                await telegram.SendTextAsync($"⏸ ستاپ {SignalTexts.DisplayMarket(signal)} پیدا شد ولی فرستاده نشد: سیگنال‌ها متوقف است. ادامه: 📊 → «⏸ توقف / ادامهٔ سیگنال‌ها».", ct);
+            return;
+        }
         signal.Symbol = symbol;
         if (!symbol.Equals(MainSymbol, StringComparison.OrdinalIgnoreCase))
             signal.SetupKey = symbol + ":" + signal.SetupKey; // gold keys stay as they were
@@ -268,7 +313,7 @@ public sealed class SignalWorker(
         {
             // Phase 39: the admin blocked this session / weekday after the weak-setup check.
             if (_sentToday.Add(day + ":weak:" + signal.SetupKey))
-                await telegram.SendTextAsync($"🧹 ستاپ {SignalTexts.Market(signal)} پیدا شد ولی فرستاده نشد: گروه بسته‌شده ({string.Join("، ", WeakSetups.Keys(signal).Where(blockedGroups.Contains).Select(WeakSetups.Label))}). باز کردن: 📊 → «🧹 ستاپ‌های ضعیف».", ct);
+                await telegram.SendTextAsync($"🧹 ستاپ {SignalTexts.DisplayMarket(signal)} پیدا شد ولی فرستاده نشد: گروه بسته‌شده ({string.Join("، ", WeakSetups.Keys(signal).Where(blockedGroups.Contains).Select(WeakSetups.Label))}). باز کردن: 📊 → «🧹 ستاپ‌های ضعیف».", ct);
             return;
         }
         if (!risk.CanTrade)
@@ -282,6 +327,8 @@ public sealed class SignalWorker(
         }
         signal.RiskMoney = risk.NextRiskMoney;
         signal.Lots = RiskRules.Lots(risk.NextRiskMoney, signal.Entry, signal.StopLoss, ContractSize(signal));
+        signal.Equity = risk.Equity;
+        signal.ContractSize = ContractSize(signal);
         if (!store.TryInsert(signal)) return;
         log.LogInformation("New {Symbol} {Side} {Type} signal #{Id} at {Entry} (score {Score})",
             symbol, signal.Side, signal.OrderType, signal.Entry, signal.Score, signal.Id);
@@ -291,7 +338,7 @@ public sealed class SignalWorker(
         {
             var overview = SmcOverview.Build(candles, now, settings.SwingStrength, settings.ProtectedStructure);
             png = ChartImage.Render(candles, signal, overview);
-            await telegram.SendPhotoAsync(png, $"{SignalTexts.Market(signal)} {(signal.Side == Side.Buy ? "BUY" : "SELL")} #{signal.Id}", ct);
+            await telegram.SendPhotoAsync(png, $"{SignalTexts.DisplayMarket(signal)} {(signal.Side == Side.Buy ? "BUY" : "SELL")} #{signal.Id}", ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -335,6 +382,8 @@ public sealed class SignalWorker(
     public async Task SendWeeklyReportAsync(DateTime nowUtc, CancellationToken ct, IReadOnlyDictionary<string, IReadOnlyList<Candle>>? markets = null)
     {
         await telegram.SendTextAsync(reports.WeeklyReport(nowUtc), ct);
+        // Phase 162: fresh backtest each week; its result (with the 🩺 health line) is sent when it finishes.
+        reports.StartWeeklyBacktest();
         if (telegram.HasChannel && reports.PublicWeekText(nowUtc, TelegramNotifier.BotLink(await telegram.BotUsernameAsync(ct))) is { } post)
             await telegram.SendChannelAsync(post, ct);
         // Phase 34: the week's best signal with its chart, for the channel (only when it won; never invented).
@@ -371,8 +420,8 @@ public sealed class SignalWorker(
     /// True when the newest candle is more than an hour old although the market has been open for the last
     /// hour (the provider stopped sending prices, the API key ran out, …).
     /// </summary>
-    public static bool IsStale(IReadOnlyList<Candle> candles, DateTime nowUtc) =>
-        MarketClock.IsMarketOpen(nowUtc) && MarketClock.IsMarketOpen(nowUtc.AddHours(-1)) &&
+    public static bool IsStale(IReadOnlyList<Candle> candles, DateTime nowUtc, bool allWeek = false) =>
+        (allWeek || (MarketClock.IsMarketOpen(nowUtc) && MarketClock.IsMarketOpen(nowUtc.AddHours(-1)))) &&
         (candles.Count == 0 || nowUtc - candles[^1].TimeUtc > TimeSpan.FromMinutes(60));
 
     /// <summary>

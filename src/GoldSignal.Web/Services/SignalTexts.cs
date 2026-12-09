@@ -65,13 +65,32 @@ public static class SignalTexts
 
     public static string Market(Signal s) => string.IsNullOrEmpty(s.Symbol) ? "XAUUSD" : s.Symbol.Replace("/", "");
 
+    /// <summary>The name members see: crypto as the Bybit USDT perpetual it is priced from (BTCUSDT), others as <see cref="Market"/>.
+    /// (The MT5 feed keeps <see cref="Market"/>: brokers call it BTCUSD.)</summary>
+    public static string DisplayMarket(Signal s) =>
+        IsCrypto(s) && BybitProvider.TickerFor(s.Symbol) is { } t ? t : Market(s);
+
     /// <summary>The new-signal message for a subscriber. lots/riskMoney: from the user's own account size, if set.</summary>
+    /// <summary>
+    /// Phase 165: the account is too small for this stop at the chosen risk — it used to say "0.00 lots".
+    /// Now: 0.01 is the smallest size, and what it really risks.
+    /// </summary>
+    public static string SmallAccountLine(Signal s, double riskMoney, string lang)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        var min = Math.Round(Math.Abs(s.Entry - s.StopLoss) * SubscriberBot.ContractSize(s) * 0.01, 2).ToString("0.00", inv);
+        var set = riskMoney.ToString("0.00", inv);
+        return lang == "en"
+            ? $"📦 Your size: <b>0.01 lots</b> (the smallest)\n⚠️ Even 0.01 lots risks ${min} here, more than your ${set}. Trade it with care or skip it."
+            : $"📦 حجم شما: <b>0.01 لات</b> (کمترین حجم)\n⚠️ حتی 0.01 لات اینجا {min}$ ریسک دارد، بیشتر از {set}$ شما. با احتیاط یا رد کنید.";
+    }
+
     public static string NewSignal(Signal s, string lang, double? lots = null, double? riskMoney = null, string? expiresLocal = null)
     {
         var buy = s.Side == Side.Buy;
         var d = s.PriceDigits;
         var sb = new StringBuilder();
-        var market = Market(s);
+        var market = DisplayMarket(s);
         if (lang == "en")
         {
             sb.AppendLine($"{(buy ? "🟢" : "🔴")} <b>{(buy ? "BUY" : "SELL")} {market}</b> — {(s.OrderType == OrderType.Market ? "market" : "limit")}");
@@ -82,7 +101,9 @@ public static class SignalTexts
             sb.AppendLine($"TP2: <code>{P(s.Tp2, d)}</code> (close 30%)");
             sb.AppendLine($"TP3: <code>{P(s.Tp3, d)}</code> (close 20%)");
             if (IsCrypto(s)) sb.AppendLine(CryptoSizeLine(s, riskMoney, lang));
-            else if (lots is { } l && riskMoney is { } m) sb.AppendLine($"📦 Your size: <b>{l.ToString("0.00", CultureInfo.InvariantCulture)} lots</b> (risk ${m.ToString("0.00", CultureInfo.InvariantCulture)})");
+            else if (lots is { } l && riskMoney is { } m) sb.AppendLine(l >= 0.01
+                ? $"📦 Your size: <b>{l.ToString("0.00", CultureInfo.InvariantCulture)} lots</b> (risk ${m.ToString("0.00", CultureInfo.InvariantCulture)})"
+                : SmallAccountLine(s, m, lang));
             else sb.AppendLine("📦 Set your account size for your own lot size: /lot");
             sb.AppendLine($"Score: {s.Score}/100\n\nWhy:");
             foreach (var r in s.Reasons) sb.AppendLine("• " + ReasonsEn.GetValueOrDefault(r, r));
@@ -98,7 +119,9 @@ public static class SignalTexts
             sb.AppendLine($"حد سود ۲: <code>{P(s.Tp2, d)}</code> (بستن ۳۰٪)");
             sb.AppendLine($"حد سود ۳: <code>{P(s.Tp3, d)}</code> (بستن ۲۰٪)");
             if (IsCrypto(s)) sb.AppendLine(CryptoSizeLine(s, riskMoney, lang));
-            else if (lots is { } l && riskMoney is { } m) sb.AppendLine($"📦 حجم شما: <b>{l.ToString("0.00", CultureInfo.InvariantCulture)} لات</b> (ریسک {m.ToString("0.00", CultureInfo.InvariantCulture)}$)");
+            else if (lots is { } l && riskMoney is { } m) sb.AppendLine(l >= 0.01
+                ? $"📦 حجم شما: <b>{l.ToString("0.00", CultureInfo.InvariantCulture)} لات</b> (ریسک {m.ToString("0.00", CultureInfo.InvariantCulture)}$)"
+                : SmallAccountLine(s, m, lang));
             else sb.AppendLine("📦 برای حجم لات مخصوص خودتان، اندازهٔ حساب را بدهید: /lot");
             sb.AppendLine($"امتیاز: {s.Score}/100\n\nدلایل:");
             foreach (var r in s.Reasons) sb.AppendLine("• " + TelegramNotifier.ReasonsDari.GetValueOrDefault(r, r));
@@ -134,11 +157,11 @@ public static class SignalTexts
     {
         if (lang != "en") return TelegramNotifier.UpdateMessage(s, text);
         var result = s.ResultR is { } r ? $"\nResult: {r.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R" : "";
-        return $"Signal #{s.Id} {Market(s)} ({(s.Side == Side.Buy ? "buy" : "sell")} from {P(s.Entry, s.PriceDigits)})\n{text}{result}";
+        return $"Signal #{s.Id} {DisplayMarket(s)} ({(s.Side == Side.Buy ? "buy" : "sell")} from {P(s.Entry, s.PriceDigits)})\n{text}{result}";
     }
 
     /// <summary>"High-impact news soon" warning for someone holding an open trade.</summary>
     public static string NewsWarning(Signal s, string title, int minutes, string lang) => L(lang,
-        $"⏰ <b>خبر مهم دالر تا {minutes} دقیقه دیگر</b> ({WebUtility.HtmlEncode(title)})\n⚠️ معاملهٔ #{s.Id} {Market(s)} باز است؛ قیمت ممکن است تند حرکت کند. حد ضرر را چک کنید یا بخشی از سود را ببندید.",
-        $"⏰ <b>High-impact USD news in {minutes} minutes</b> ({WebUtility.HtmlEncode(title)})\n⚠️ Signal #{s.Id} {Market(s)} is still open; price can move fast. Check your stop loss or take some profit.");
+        $"⏰ <b>خبر مهم دالر تا {minutes} دقیقه دیگر</b> ({WebUtility.HtmlEncode(title)})\n⚠️ معاملهٔ #{s.Id} {DisplayMarket(s)} باز است؛ قیمت ممکن است تند حرکت کند. حد ضرر را چک کنید یا بخشی از سود را ببندید.",
+        $"⏰ <b>High-impact USD news in {minutes} minutes</b> ({WebUtility.HtmlEncode(title)})\n⚠️ Signal #{s.Id} {DisplayMarket(s)} is still open; price can move fast. Check your stop loss or take some profit.");
 }

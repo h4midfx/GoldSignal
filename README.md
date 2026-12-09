@@ -298,3 +298,127 @@ killzone), side, score, order type and weekday, and how your own closes compare 
 - **73** 💎 Buy → «🎁 Buy as a gift»: after paying with Stars the buyer gets a one-time link (`?start=gift_CODE`, 90 days) for a friend; the buyer is told when it is used.
 - **74** Dashboard links: `/admin/users.csv` and `/admin/payments.csv` (open in Excel).
 - **75** Support tickets have «🧠 پیش‌نویس AI»: the AI writes a reply draft, «✅ همین را بفرست» sends it.
+
+## Step 77–83 features (quiet hours, more settings, copy button, ratings, weekly report)
+
+- **77** ⚙️ → «🌙 Quiet hours» (22–07, 23–08, 00–08, 21–06 in the user's own time): every message, even signals, arrives without sound.
+- **78** ⚙️ switch for the close-to-TP reminders.
+- **79** ⚙️ switch for the chart picture sent with new signals.
+- **80** «📋 Copy entry / SL / TP» button under each signal copies one line like `XAUUSD SELL LIMIT 2650.5 SL 2660 TP1 2640 TP2 2630 TP3 2615.25`.
+- **81** When a signal closes, members who took it can tap 👍 / 👎; the dashboard shows the 30-day result.
+- **82** Dashboard card: AI requests and tokens today.
+- **83** Sunday from 19:00 (user's time): «📅 Your week» with the user's own marked trades, result and place on the leaderboard (switch in ⚙️).
+
+## Step 84–89 features (personal signal filters, AI review, share a win)
+
+- **84–86** ⚙️ → «🎯 Signal filter»: only strong signals (score ≥80 / ≥85), no new signals in the hour around big USD news, and a daily maximum (1/2/3). Filtered signals are not sent and cost nothing.
+- **87** 📒 My trades → «🧠 AI review of my trades»: coach-style tips from the user's own journal (counts as one AI question).
+- **88** `AiDailyCap` (default 400) in appsettings: the whole bot stops asking the AI after that many requests a day, to protect the Anthropic bill.
+- **89** A signal that closed in profit gets «📤 Share your win with friends»: a Telegram share message with the user's own invite link.
+
+## Step 90–94 features (market panel, news calendar, lot buttons, admin digest, AI quick questions)
+
+- **90** Main menu → «📊 Market now»: price and today's change, high/low/range, open sessions (Asia, London, New York, overlap), open signals, next big news.
+- **91** Main menu → «📅 News calendar»: USD news for the next 7 days in the user's own time, with forecast and previous.
+- **92** «📦 My lot size» now has buttons for the account size ($100–$50,000) and the risk (0.5/1/2%); typing still works.
+- **93** The admin's daily report also has new users, active users, VIP, sales, gifts, pending crypto, open support, AI use and 👍/👎.
+- **94** The 🧠 AI panel has one-tap questions (gold today, what is SMC, risk per trade, this week's news).
+
+## Step 95–100 features (broadcast buy button, loyalty, history periods, FAQ, what's new, pause)
+
+- **95** Admin broadcasts get a «💎 Buy signals» button for members without VIP.
+- **96** 30 / 100 / 365 days with the bot: a thank-you and 1 free signal (VIP: 1 extra day). Only within 3 days of the date, so old members are not all thanked at once. `Loyalty` in the sales settings turns it off.
+- **97** «📜 History» has 7 days / 30 days / All buttons.
+- **98** «❓ Help» → «❓ Common questions»: one-tap answers (TP1–TP3, limit orders, payment, lot size…).
+- **99** «❓ Help» → «🆕 What's new».
+- **100** Admin 📊 → «⏸ توقف / ادامهٔ سیگنال‌ها»: no new signals until turned on again (open ones are still followed; you are told once a day when a setup was skipped).
+
+## Step 101–104 features (near-entry note, direction and order filters, alert button)
+
+- **101** Limit signals: when price comes within a quarter of the stop distance from the entry (and the signal is over 20 minutes old), members get «price is close to the entry — place your limit order now». Once per signal; not for members who skipped it or turned TP reminders off.
+- **102** ⚙️ → «🎯 Signal filter»: buy only / sell only / both.
+- **103** Same panel: market orders only / limit orders only / any.
+- **104** «📊 Market now» has a «🔔 Price alert» button.
+
+## Step 105–110 features (signal feedback, monthly report, reset, London-open note)
+
+- **105** Dashboard «آخرین سیگنال‌ها» shows for each signal how many members took / skipped it and its 👍 / 👎.
+- **106** On the 1st of each month (from 10:00, user's time) members get «🗓 Your month» with last month's own results (same switch as the weekly report).
+- **107** 📒 My trades shows how much of the user's signals are marked.
+- **108** ⚙️ → «♻️ Reset to default settings» (asks first; language, time zone, lots, alerts and journal stay).
+- **109** `/admin/signals.csv`: every real signal with levels, result, took/skipped and 👍/👎 (link in the dashboard).
+- **110** ⚙️ switch «🇬🇧 London-open note»: 15 minutes before 07:00 UTC on weekdays (off by default).
+
+## Step 111–115 features (streaks and «📊 My breakdown»)
+
+- **111** «📒 My trades» shows the current win or loss streak and the best win streak (taken trades only; breakeven is ignored). A loss streak gets a calm "keep your risk the same" line.
+- **112** New button «📊 My breakdown» next to the leaderboard: results by session (Asia, London, London + New York, New York) by when the signal was sent.
+- **113** The same panel splits results by buy / sell and by market / limit orders.
+- **114** Average time in a trade, and the best and weakest weekday.
+- **115** Results for strong (85+) and other signals; if the weaker ones lost and the strong ones won, it suggests the «🎯 Signal filter» (with a button to it).
+
+## Step 116 (flaky internet)
+
+- **116** Telegram calls (sending, editing, button answers and polling) are tried up to 3 more times when the connection could not even be opened (SSL reset, connect timeout). Errors after the request may have reached Telegram are not repeated, so no double messages.
+
+## Step 117–120 features (open signals, connection report, months, what's new)
+
+- **117** «📌 Open signals» in the main menu and the market panel: each open signal the member received with entry, SL, TP1, and where price is now (R so far and distance to the next TP, or distance to a limit entry). The admin sees all.
+- **118** The daily admin report shows how often the Telegram connection dropped and was retried, and warns if calls failed even after 3 retries.
+- **119** «📊 My breakdown» adds results for the last three months.
+- **120** «🆕 What's new» lists open signals, my breakdown and streaks.
+
+## Step 121–125 features (monthly goal, your size in open signals, expiry)
+
+- **121** ⚙️ «🎯 Monthly goal»: tap to cycle off → +5R → +10R → +20R. «📒 My trades» shows the month so far with a bar, e.g. `+6R of +10R ▰▰▰▰▰▰▱▱▱▱ 60%`. Reset settings turns it off.
+- **122** The monthly report shows how far the member got toward the goal.
+- **123** «📌 Open signals» shows the member's own lot size and money at risk for limit signals still waiting (when a lot size is set).
+- **124** Waiting limit signals show how long until they are cancelled if not filled.
+- **125** «🆕 What's new» mentions the monthly goal.
+
+## Step 126–130 features (goal note, mark earlier signals, 30-day board)
+
+- **126** When a member's taken trades reach their monthly goal, they get one «🎯🎉 You reached this month's goal» note (once per month, silent).
+- **127** «📝 Mark earlier signals» under «📒 My trades»: the newest 6 received signals not marked yet, each with ✅ / ❌ buttons, and «🔄 Show the next ones».
+- **128** The leaderboard has a switch between the last 7 days and the last 30 days.
+- **129** The daily admin report shows how many members set a monthly goal and how many reached it.
+- **130** «🆕 What's new» mentions these.
+
+## Step 131–136 features (pay only on TP, BTC safety, update note)
+
+- **131** A signal paid from a member's balance counts only when it reaches TP1. If it fills but ends at SL, breakeven or is cancelled before TP1, the signal is given back and the member is told in the update message. New signals say so under them. Admin switch: `/sales paytp on|off` (on by default). The old rule (limit never filled → given back) stays.
+- **132** BTC signals use half the member's usual risk for the shown size (`MemberTools.CryptoRiskFactor`).
+- **133** Every BTC signal has a note that Bitcoin is new in the bot.
+- **134** BTC safety switch: after 5+ closed BTC signals with -4R or worse (last 10), BTC goes back to test mode by itself and the admin gets a message.
+- **135** «📊 Real results» shows gold and BTC results apart.
+- **136** After an update, every member gets one silent «🆕 The bot was updated» note (change `MemberTools.UpdateVersion` and the texts for the next update).
+
+## Step 137–141 features (given-back count, time in trade, gold vs BTC)
+
+- **137** «👤 My account» shows how many signals were given back (no TP1, or the limit never filled).
+- **138** The daily admin report shows how many signals were given back in the last 24 hours.
+- **139** When a filled signal closes, the update says how long the trade took (`⏱ Time in trade: 3h 20m`).
+- **140** «📊 My breakdown» splits results by market (gold / Bitcoin) once the member has BTC trades.
+- **141** A new update note (version `2026-12-04b`) tells members about these.
+
+## Step 142–146 features (bad internet, /net, update note retries, market opens)
+
+- **142** When prices cannot be loaded (internet down), member messages still run: reports, goal notes, update notes.
+- **143** Admin «🌐 چک اینترنت ربات» (`/net`) in «More»: checks Telegram, TwelveData, Yahoo, the news calendar and GitHub right now and says what is blocked.
+- **144** The update note is tracked per member (`LastUpdateNote`) and sent again next run to anyone it did not reach.
+- **145** «📊 Market now» at the weekend says when gold opens again in the member's time, and that Bitcoin trades 24/7.
+- **146** The update note mentions this.
+
+## Step 147–150 features (no lost members or signals on bad internet)
+
+- **147** A member is marked «gone» only when Telegram says they blocked the bot or the chat no longer exists (403 / chat not found), not when the internet drops. Before, a dropped connection while sending a signal, lesson, broadcast or discount stopped all future signals to that member.
+- **148** A signal that could not be sent because of the connection is tried again after 20 s and 60 s. If it never arrives, the member's signal is given back.
+- **149** The admin gets a message when a signal could not reach some members.
+- **150** Update note `2026-12-05` tells members about it.
+
+## Step 151–154 features (nothing lost when Telegram drops)
+
+- **151** A TP/SL/cancel update that could not be sent because of the connection is tried again after 20 s, then from the outbox.
+- **152** After Telegram was unreachable for 5+ minutes, the admin gets «📶 Telegram was not reachable from … to …» with how long, once the connection is back.
+- **153** «🌐 چک اینترنت ربات» also shows retries and failures since the bot started, and the last outage.
+- **154** An outbox (memory only) keeps lost updates and price alerts and sends them on every run of the bot (about every 15 minutes) for up to 2 hours. A price alert that could not be sent is no longer lost.

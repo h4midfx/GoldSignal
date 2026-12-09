@@ -30,6 +30,8 @@ public sealed class TelegramBot(
     AutoTradeBot autoBot,
     PropBot propBot,
     UptimeService uptime,
+    ICandleProvider prices,
+    QuickSignalService quick,
     ILogger<TelegramBot> log) : BackgroundService
 {
     private static readonly Dictionary<string, string> WhyDari = new()
@@ -60,6 +62,7 @@ public sealed class TelegramBot(
 
     internal const string Help =
         "🤖 <b>منو</b> — از دکمه‌های پایین استفاده کنید یا بنویسید:\n\n" +
+        "⚡ /quick — سیگنال سریع همین حالا (فقط برای شما)\n" +
         "📊 /status — تحلیل فعلی بازار\n" +
         "📈 /signal — آخرین سیگنال و وضعیت آن\n" +
         "⏰ /next — زمان بررسی بعدی و بهترین وقت سیگنال\n" +
@@ -92,11 +95,13 @@ public sealed class TelegramBot(
     private const string BtnBacktest = "🧪 بک‌تست";
     private const string BtnClose = "🔒 معامله را بستم";
     private const string BtnAnalysis = "📈 تحلیل نتایج";
+    private const string BtnQuick = "⚡ سیگنال سریع";
 
     internal static readonly string Keyboard = JsonSerializer.Serialize(new
     {
         keyboard = new[]
         {
+            new[] { new { text = BtnQuick } },
             new[] { new { text = BtnStatus }, new { text = BtnSignal } },
             new[] { new { text = BtnNext }, new { text = BtnNews } },
             new[] { new { text = BtnClose }, new { text = BtnAnalysis } },
@@ -346,6 +351,9 @@ public sealed class TelegramBot(
             case BtnMore:
                 await notifier.SendTextAsync("📊 <b>گزارش‌ها و فایل</b>", ct, MoreMenu());
                 return;
+            case BtnQuick or "/quick":
+                await QuickAsync(ct);
+                return;
         }
         if (AutoTradeBot.Button.Contains(trimmed))
         {
@@ -368,7 +376,7 @@ public sealed class TelegramBot(
     }
 
     private static bool IsKeyboardButton(string text) =>
-        text is BtnStatus or BtnSignal or BtnNext or BtnNews or BtnSessions or BtnHelp or BtnSettings or BtnRisk or BtnReport
+        text is BtnQuick or BtnStatus or BtnSignal or BtnNext or BtnNews or BtnSessions or BtnHelp or BtnSettings or BtnRisk or BtnReport
             or BtnBacktest or BtnClose or BtnAnalysis or BtnJournal or BtnSales or BtnMore || AutoTradeBot.Button.Contains(text);
 
     private static object B(string text, string data) => new { text, callback_data = data };
@@ -404,8 +412,9 @@ public sealed class TelegramBot(
             new[] { B("💱 قیمت بروکر", "cmd:/offset"), B("💱 تنظیم با قیمت بروکر", "ask:/offset broker") },
             new[] { B("🧪 اجرای بک‌تست", "cmd:/backtest run"), B("🌑 BTC و بازار سایه‌ای", "cmd:/markets") },
             new[] { B("⚙️ تنظیمات استراتژی", "cmd:/strategy"), B("🪙 سیگنال کریپتو", "cmd:/crypto") },
-            new[] { B("🧪 SMC در برابر لندن", "cmd:/compare") },
+            new[] { B("🧪 SMC در برابر لندن", "cmd:/compare"), B("⏸ توقف / ادامهٔ سیگنال‌ها", "cmd:/pause") },
             new[] { B("🔬 چک ماهانهٔ استراتژی (همین حالا)", "cmd:/walkforward"), B("🧹 ستاپ‌های ضعیف", "cmd:/weak") },
+            new[] { B("🌐 چک اینترنت ربات", "cmd:/net") },
         },
     });
 
@@ -639,7 +648,7 @@ public sealed class TelegramBot(
             }
             else note = support.Close(ticketId) is null ? "پیدا نشد" : $"✅ #{ticketId} بسته شد";
         }
-        else if ((data.StartsWith("buy:") || data.StartsWith("pay:") || data.StartsWith("dc:") || data.StartsWith("sp:u:") || data.StartsWith("us:") || data.StartsWith("uj:") || data.StartsWith("m:") || data.StartsWith("ai:"))
+        else if ((data.StartsWith("buy:") || data.StartsWith("pay:") || data.StartsWith("dc:") || data.StartsWith("sp:u:") || data.StartsWith("us:") || data.StartsWith("uj:") || data.StartsWith("m:") || data.StartsWith("ai:") || data.StartsWith("rt:"))
             && await subscribers.HandleCallbackAsync(long.Parse(from, CultureInfo.InvariantCulture), data, ct,
                 cb.TryGetProperty("message", out var tapped) && tapped.TryGetProperty("message_id", out var tappedId) ? tappedId.GetInt64() : 0) is { } shopNote)
         {
@@ -800,8 +809,132 @@ public sealed class TelegramBot(
         sb.AppendLine($"خرید: {Why(r.BlockedReason ?? r.BuyReason)}");
         sb.AppendLine($"فروش: {Why(r.BlockedReason ?? r.SellReason)}");
         if (state.Blackout is { } b) sb.AppendLine($"\n📰 خبر مهم: {WebUtility.HtmlEncode(b.Title)} — {settings.Time(b.TimeUtc)}");
+        // Phase 155: the other live markets (BTC…) — why there is (no) signal right now
+        Dictionary<string, EngineResult> others;
+        Dictionary<string, Candle> lasts;
+        lock (state.OtherResults) { others = new(state.OtherResults); lasts = new(state.OtherLast); }
+        var open = store.GetOpen();
+        foreach (var (symbol, other) in others.OrderBy(o => o.Key))
+            sb.Append('\n').Append(MarketWhy(symbol, other, lasts.TryGetValue(symbol, out var last) ? last : null,
+                (prices as OffsetCandleProvider)?.SourceOf(symbol),
+                open.Any(s => (s.Symbol ?? "").Equals(symbol, StringComparison.OrdinalIgnoreCase)),
+                DateTime.UtcNow, options.Value.Signals, settings.Time));
         sb.AppendLine($"\nآخرین بررسی: {settings.Time(state.LastRunUtc.Value)} ({settings.Label})");
         return sb.ToString();
+    }
+
+    /// <summary>Phase 160: «⚡ quick signal» — computes right now and answers with a setup (plus chart) or why there is none.</summary>
+    private async Task QuickAsync(CancellationToken ct)
+    {
+        QuickResult r;
+        try { r = await quick.RunAsync(DateTime.UtcNow, ct); }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            log.LogWarning(ex, "Quick signal failed");
+            await notifier.SendTextAsync("❌ قیمت‌ها الان خوانده نشد. چند دقیقه بعد دوباره امتحان کنید.", ct, Keyboard);
+            return;
+        }
+        if (r.Signal is { } sig)
+        {
+            try
+            {
+                var s = options.Value.Signals;
+                var png = ChartImage.Render(r.Candles, sig, SmcOverview.Build(r.Candles, DateTime.UtcNow, s.SwingStrength, s.ProtectedStructure));
+                await notifier.SendPhotoAsync(png, $"⚡ Q#{sig.Id} XAUUSD {(sig.Side == Side.Buy ? "BUY" : "SELL")}", ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning(ex, "Quick signal chart failed"); }
+        }
+        await notifier.SendTextAsync(QuickText(r, options.Value.Signals.MinScore, settings.Time, settings.Risk.Balance, settings.Risk.ContractSize), ct, Keyboard);
+    }
+
+    /// <summary>Phase 160: the quick signal text (admin only, Dari).</summary>
+    public static string QuickText(QuickResult r, int normalMinScore, Func<DateTime, string> time, double equity = 0, double contract = 100)
+    {
+        var sb = new StringBuilder();
+        var price = r.Candles.Count > 0 ? r.Candles[^1].Close : (double?)null;
+        if (r.Signal is { } s)
+        {
+            var head = r.IsNew ? "⚡ <b>سیگنال سریع طلا</b>" : s.IsOpen ? "⚡ <b>سیگنال سریع باز</b> (هنوز تمام نشده)" : "⚡ <b>همان ستاپ قبلی</b>";
+            sb.AppendLine($"{head} — Q#{s.Id}");
+            sb.AppendLine($"{(s.Side == Side.Buy ? "🟢 خرید" : "🔴 فروش")} {(s.OrderType == OrderType.Market ? "مارکت" : "لیمیت")}");
+            sb.AppendLine($"ورود: <code>{P(s.Entry)}</code>");
+            sb.AppendLine($"حد ضرر: <code>{P(s.CurrentStop)}</code>");
+            sb.AppendLine($"حد سود ۱/۲/۳: <code>{P(s.Tp1)}</code> / <code>{P(s.Tp2)}</code> / <code>{P(s.Tp3)}</code>");
+            sb.AppendLine($"امتیاز: {s.Score}/100 (سیگنال معمولی: حداقل {normalMinScore})");
+            if (s.Score < normalMinScore) sb.AppendLine("⚠️ ضعیف‌تر از سیگنال معمولی؛ با حجم کمتر.");
+            sb.Append(TelegramNotifier.LotTable(equity, s.Entry, s.CurrentStop, contract));
+            sb.AppendLine();
+            sb.Append(Phases(s)).AppendLine(NextStep(s, price, time));
+        }
+        else
+        {
+            var e = r.Engine;
+            sb.AppendLine("⚡ <b>الان ستاپ سریعی نیست</b>");
+            if (price is { } p) sb.AppendLine($"قیمت: <code>{P(p)}</code>");
+            sb.AppendLine($"H4: {Trend(e.H4Trend)} | H1: {Trend(e.H1Trend)} | M15: {Trend(e.M15Trend)}");
+            sb.AppendLine($"خرید: {Why(e.BlockedReason ?? e.BuyReason)}");
+            sb.AppendLine($"فروش: {Why(e.BlockedReason ?? e.SellReason)}");
+            sb.Append("👉 ").AppendLine(Missing(e, QuickSignalService.QuickMinScore));
+        }
+        if (r.Blackout is { } b)
+            sb.AppendLine($"\n📰 <b>خبر مهم:</b> {WebUtility.HtmlEncode(b.Title)} ساعت {time(b.TimeUtc)} — قیمت ممکن است تند حرکت کند.");
+        var st = r.Stats;
+        sb.AppendLine($"\n📊 سیگنال‌های سریع تا حالا: {st.Given}، بسته {st.Closed}، برد {st.Wins}، جمع {st.TotalR.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R");
+        sb.Append("<i>فقط برای شما؛ برای اعضا فرستاده نمی‌شود. فقط در کیل‌زون لندن و نیویورک، حداقل امتیاز ").Append(QuickSignalService.QuickMinScore).Append(".</i>");
+        return sb.ToString();
+    }
+
+    /// <summary>Phase 155: one market's state in short — price, source, trends, buy/sell reason, killzone, what is missing.</summary>
+    public static string MarketWhy(string symbol, EngineResult r, Candle? last, string? source, bool hasOpenSignal, DateTime nowUtc,
+        SignalSettings s, Func<DateTime, string> time)
+    {
+        var crypto = MarketClock.IsAlwaysOpen(symbol);
+        var name = symbol.Replace("/", "") + (crypto && symbol.EndsWith("/USD", StringComparison.OrdinalIgnoreCase) ? "T" : "");
+        var sb = new StringBuilder($"{(crypto ? "🪙" : "📈")} <b>{name}</b>");
+        if (last is { } c) sb.Append($" — <code>{c.Close.ToString("0.##", CultureInfo.InvariantCulture)}</code>");
+        if (source is not null) sb.Append($" ({WebUtility.HtmlEncode(source)})");
+        sb.AppendLine();
+        sb.AppendLine($"H4: {Trend(r.H4Trend)} | H1: {Trend(r.H1Trend)} | M15: {Trend(r.M15Trend)}");
+        if (hasOpenSignal)
+        {
+            sb.AppendLine("📌 یک سیگنال باز دارد؛ تا بسته شدن آن، سیگنال جدیدی برای این بازار داده نمی‌شود.");
+            return sb.ToString();
+        }
+        sb.AppendLine($"خرید: {Why(r.BlockedReason ?? r.BuyReason)}");
+        sb.AppendLine($"فروش: {Why(r.BlockedReason ?? r.SellReason)}");
+        if (s.KillzoneOnly && r.BlockedReason is null && crypto)
+        {
+            if (MarketClock.KillzoneByClock(nowUtc) is { } kz)
+                sb.AppendLine($"🎯 الان {SessionsDari[kz].Replace("🎯 ", "")} است");
+            else
+            {
+                var t = new DateTime(nowUtc.Ticks - nowUtc.Ticks % TimeSpan.FromMinutes(15).Ticks, DateTimeKind.Utc);
+                for (var i = 0; i < 96 && MarketClock.KillzoneByClock(t) is null; i++) t = t.AddMinutes(15);
+                if (MarketClock.KillzoneByClock(t) is { } next)
+                    sb.AppendLine($"🎯 کیل‌زون بعدی: {SessionsDari[next].Replace("🎯 ", "")} از {time(t)}");
+            }
+        }
+        sb.Append("👉 ").AppendLine(Missing(r, s.MinScore));
+        return sb.ToString();
+    }
+
+    /// <summary>The one thing that is missing for a signal, in plain words.</summary>
+    public static string Missing(EngineResult r, int minScore)
+    {
+        if (r.Signal is not null) return "ستاپ آماده است ✅";
+        if (r.BlockedReason is { } b) return b switch
+        {
+            "NEWS" => "صبر تا تمام شدن توقف خبر.",
+            "MARKET_CLOSED" => "صبر تا باز شدن بازار.",
+            _ => Why(b),
+        };
+        var codes = new[] { r.BuyReason, r.SellReason }.Where(c => c is not null).Select(c => c!).ToList();
+        if (codes.FirstOrDefault(c => c.StartsWith("LOW_SCORE")) is { } low && low.Split(':') is [_, var sc])
+            return $"ستاپ هست ولی امتیاز {sc} از ۱۰۰ است؛ حداقل {minScore} لازم است.";
+        if (codes.Any(c => c == "NOT_KILLZONE")) return "ستاپ نزدیک است، فقط باید کیل‌زون لندن یا نیویورک شروع شود.";
+        if (codes.Count > 0 && codes.All(c => c is "H1_NOT_ALIGNED" or "M15_NOT_ALIGNED" or "H4_AGAINST" or "H4_NOT_ALIGNED"))
+            return "روندها با هم یکی نیستند؛ صبر تا ۱۵ دقیقه و ۱ ساعته هم‌جهت شوند.";
+        return "هنوز ستاپ کامل نیست؛ ربات هر ۱۵ دقیقه دوباره بررسی می‌کند.";
     }
 
     private string LastSignal()

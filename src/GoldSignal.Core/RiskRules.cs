@@ -86,4 +86,17 @@ public static class RiskRules
         if (distance <= 0 || contractSize <= 0) return 0;
         return Math.Floor(riskMoney / (distance * contractSize) * 100) / 100;
     }
+
+    /// <summary>Phase 161: the risk steps shown under a signal.</summary>
+    public static readonly double[] LadderPercents = [0.25, 0.5, 1, 1.5, 2];
+
+    /// <summary>Phase 161: lots and money at risk for each risk percent of <paramref name="equity"/>.</summary>
+    public static IReadOnlyList<(double Percent, double Lots, double Money)> LotLadder(
+        double equity, double entry, double stopLoss, double contractSize, IEnumerable<double>? percents = null) =>
+        (percents ?? LadderPercents)
+            .Select(p => (p, Money: Math.Round(equity * p / 100, 2)))
+            .Select(x => (x.p, Lots(x.Money, entry, stopLoss, contractSize), x.Money))
+            .Where(x => x.Item2 > 0)
+            .ToList();
 }
+

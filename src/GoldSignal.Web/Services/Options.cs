@@ -27,6 +27,8 @@ public sealed class AppOptions
     public string HealthPingUrl { get; set; } = "";
     /// <summary>Phase 65: Anthropic API key for the 🧠 AI assistant (chat + pre-news analysis). Empty = the AI is hidden.</summary>
     public string AnthropicApiKey { get; set; } = "";
+    /// <summary>Phase 88: at most this many AI requests a day for the whole bot (protects the Anthropic bill). 0 = no limit.</summary>
+    public int AiDailyCap { get; set; } = 400;
     /// <summary>Send the nightly backup (zip) to your own Telegram chat, so it survives a dead PC or server.</summary>
     public bool BackupToTelegram { get; set; } = true;
     public string TelegramBotToken { get; set; } = "";

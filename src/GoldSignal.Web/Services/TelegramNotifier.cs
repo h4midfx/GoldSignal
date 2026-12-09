@@ -75,11 +75,11 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
     {
         var buy = s.Side == Side.Buy;
         var link = BotLink(botUsername);
-        return $"🔔 <b>سیگنال جدید {(buy ? "خرید 🟢" : "فروش 🔴")} {SignalTexts.Market(s)}</b> همین حالا برای اعضا فرستاده شد (امتیاز {s.Score}/100).\n" +
+        return $"🔔 <b>سیگنال جدید {(buy ? "خرید 🟢" : "فروش 🔴")} {SignalTexts.DisplayMarket(s)}</b> همین حالا برای اعضا فرستاده شد (امتیاز {s.Score}/100).\n" +
                "ورود، حد ضرر و حد سودها در ربات است" + (link.Length > 0 ? $": {link}" : ".") + "\n" +
                (trialSignals > 0 ? $"🎁 اعضای جدید {trialSignals} سیگنال آزمایشی رایگان می‌گیرند.\n" : "") +
                "نتیجهٔ این سیگنال (برد یا باخت) بعد از بسته شدن همین‌جا گذاشته می‌شود.\n\n" +
-               $"🔔 New {(buy ? "BUY" : "SELL")} {SignalTexts.Market(s)} signal sent to members." + (link.Length > 0 ? $" Get it: {link}" : "");
+               $"🔔 New {(buy ? "BUY" : "SELL")} {SignalTexts.DisplayMarket(s)} signal sent to members." + (link.Length > 0 ? $" Get it: {link}" : "");
     }
 
     /// <summary>
@@ -116,7 +116,7 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         var buy = s.Side == Side.Buy;
         var sb = new StringBuilder();
         if (s.IsDemo) sb.AppendLine("🧪 <b>دمو — قیمت‌ها واقعی نیستند، معامله نکنید</b>");
-        sb.AppendLine($"{(buy ? "🟢" : "🔴")} <b>سیگنال {(buy ? "خرید" : "فروش")} {(s.PriceDigits == 3 ? "نقره" : "طلا")} {SignalTexts.Market(s)}</b> — {(s.OrderType == OrderType.Market ? "مارکت" : "لیمیت")}");
+        sb.AppendLine($"{(buy ? "🟢" : "🔴")} <b>سیگنال {(buy ? "خرید" : "فروش")} {(s.PriceDigits == 3 ? "نقره" : "طلا")} {SignalTexts.DisplayMarket(s)}</b> — {(s.OrderType == OrderType.Market ? "مارکت" : "لیمیت")}");
         sb.AppendLine();
         var d = s.PriceDigits;
         sb.AppendLine($"ورود: <code>{P(s.Entry, d)}</code>");
@@ -125,7 +125,8 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         sb.AppendLine($"حد سود ۲: <code>{P(s.Tp2, d)}</code> (بستن ۳۰٪)");
         sb.AppendLine($"حد سود ۳: <code>{P(s.Tp3, d)}</code> (بستن ۲۰٪)");
         if (!forChannel && s.Lots is { } lots && s.RiskMoney is { } money)
-            sb.AppendLine($"📦 حجم پیشنهادی: <b>{lots.ToString("0.00", CultureInfo.InvariantCulture)} لات</b> (ریسک {money.ToString("0.00", CultureInfo.InvariantCulture)}$)");
+            sb.AppendLine(LotLine(lots, money, s));
+        if (!forChannel && LotTable(s) is { Length: > 0 } table) sb.Append(table);
         sb.AppendLine($"امتیاز: {s.Score}/100");
         sb.AppendLine();
         sb.AppendLine("دلایل:");
@@ -136,6 +137,53 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         sb.AppendLine("⚠️ این مشورهٔ مالی نیست. همیشه ریسک را مدیریت کنید.");
         return sb.ToString();
     }
+
+    /// <summary>
+    /// Phase 161: lots for each risk step from the account size in the settings, e.g. "0.50 لات = ۰.۵٪ (50$)".
+    /// Empty for old signals without the account size.
+    /// </summary>
+    public static string LotTable(Signal s)
+    {
+        if (s.Equity is not { } equity || s.ContractSize is not { } contract) return "";
+        return LotTable(equity, s.Entry, s.StopLoss, contract);
+    }
+
+    /// <summary>Phase 161: the lot / risk table for any entry and stop.</summary>
+    public static string LotTable(double equity, double entry, double stopLoss, double contract)
+    {
+        if (equity <= 0) return "";
+        var rows = RiskRules.LotLadder(equity, entry, stopLoss, contract);
+        var inv = CultureInfo.InvariantCulture;
+        var sb = new StringBuilder();
+        sb.AppendLine($"📊 لات و ریسک (حساب {equity.ToString("#,0", inv)}$):");
+        foreach (var (pct, lots, money) in rows)
+            sb.AppendLine($"• <code>{lots.ToString("0.00", inv)}</code> لات = {pct.ToString("0.##", inv)}٪ ریسک ({money.ToString("0.##", inv)}$)");
+        // Phase 165: say why the small steps are missing (even 0.01 lot risks more).
+        if (rows.Count < RiskRules.LadderPercents.Length)
+        {
+            var minRisk = Math.Round(Math.Abs(entry - stopLoss) * contract * 0.01, 2);
+            sb.AppendLine($"• کمترین حجم <code>0.01</code> لات = {(minRisk / equity * 100).ToString("0.##", inv)}٪ ریسک ({minRisk.ToString("0.##", inv)}$)");
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// The suggested lot line. Phase 165: when even 0.01 lot risks more than the set money it used to say "0.00 lots";
+    /// now it says 0.01 is the smallest and what it really risks.
+    /// </summary>
+    public static string LotLine(double lots, double money, Signal s)
+    {
+        var inv = CultureInfo.InvariantCulture;
+        if (lots >= 0.01)
+            return $"📦 حجم پیشنهادی: <b>{lots.ToString("0.00", inv)} لات</b> (ریسک {money.ToString("0.00", inv)}$)";
+        var minRisk = MinLotRisk(s);
+        var pct = s.Equity is > 0 ? $" = {(minRisk / s.Equity.Value * 100).ToString("0.##", inv)}٪ حساب" : "";
+        return $"📦 حجم پیشنهادی: <b>0.01 لات</b> (کمترین حجم)\n⚠️ حتی 0.01 لات {minRisk.ToString("0.00", inv)}$ ریسک دارد{pct}، " +
+               $"بیشتر از {money.ToString("0.00", inv)}$ تنظیم‌شده. با احتیاط یا این را رد کنید.";
+    }
+
+    /// <summary>Phase 165: money lost at the stop with the smallest lot (0.01).</summary>
+    public static double MinLotRisk(Signal s) => Math.Round(Math.Abs(s.Entry - s.StopLoss) * (s.ContractSize ?? 100) * 0.01, 2);
 
     /// <summary>"I took it" / "I skipped it" buttons under a signal.</summary>
     public static string JournalButtons(long id) => System.Text.Json.JsonSerializer.Serialize(new
@@ -193,7 +241,7 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
         var side = s.Side == Side.Buy ? "خرید" : "فروش";
         var demo = s.IsDemo ? "🧪 دمو — " : "";
         var result = s.ResultR is { } r ? $"\nنتیجه: {r.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R" : "";
-        return $"{demo}سیگنال #{s.Id}{(s.PriceDigits == 3 ? " " + SignalTexts.Market(s) : "")} ({side} از {P(s.Entry, s.PriceDigits)})\n{text}{result}";
+        return $"{demo}سیگنال #{s.Id}{(s.PriceDigits == 3 ? " " + SignalTexts.DisplayMarket(s) : "")} ({side} از {P(s.Entry, s.PriceDigits)})\n{text}{result}";
     }
 
     /// <param name="channelBadge">Phase 72: the 30-day win-rate line, added to channel posts of finished signals.</param>
@@ -348,8 +396,12 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
 
     /// <summary>Sends a message to any chat. Returns false when Telegram refused it (for example the user blocked the bot).</summary>
     /// <param name="silent">Phase 55: no sound or vibration (everything except signals, trade updates and alerts the user asked for).</param>
+    /// <summary>Phase 77: set at start-up; true while the user is in their quiet hours (messages then arrive without sound).</summary>
+    public Func<long, bool>? IsQuiet { get; set; }
+
     public async Task<bool> SendToAsync(long chatId, string html, CancellationToken ct, string? replyMarkupJson = null, bool silent = false)
     {
+        silent |= IsQuiet?.Invoke(chatId) == true;
         var body = new Dictionary<string, object?> { ["chat_id"] = chatId, ["text"] = html, ["parse_mode"] = "HTML" };
         if (silent) body["disable_notification"] = true;
         // Telegram refuses "reply_markup": null ("object expected as reply markup"), so leave it out when there is none.
@@ -375,15 +427,37 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
     }
 
     public Task SendPhotoToChatAsync(long chatId, byte[] png, string caption, CancellationToken ct, bool silent = false) =>
-        png.Length == 0 ? Task.CompletedTask : SendPhotoToAsync(chatId.ToString(CultureInfo.InvariantCulture), png, caption, ct, silent);
+        png.Length == 0 ? Task.CompletedTask : SendPhotoToAsync(chatId.ToString(CultureInfo.InvariantCulture), png, caption, ct, silent || IsQuiet?.Invoke(chatId) == true);
 
     /// <summary>
     /// Calls any Telegram Bot API method with a JSON body. Returns the "result" element, or null on failure.
     /// Used for payments (sendInvoice, answerPreCheckoutQuery, refundStarPayment).
     /// </summary>
-    public async Task<System.Text.Json.JsonElement?> CallAsync(string method, object body, CancellationToken ct)
+    /// <summary>Phase 147: how a message to one member ended.</summary>
+    public enum SendResult { Ok, Gone, Failed }
+
+    /// <summary>Telegram's answer that the member blocked the bot or the chat no longer exists (not a network problem).</summary>
+    public static bool IsGoneAnswer(int status, string body) =>
+        status == 403 || (status == 400 && (body.Contains("chat not found", StringComparison.OrdinalIgnoreCase) ||
+                                            body.Contains("user is deactivated", StringComparison.OrdinalIgnoreCase)));
+
+    /// <summary>Like <see cref="SendToAsync"/>, but tells a blocked member apart from a dropped connection.</summary>
+    public async Task<SendResult> SendToCheckedAsync(long chatId, string html, CancellationToken ct, string? replyMarkupJson = null, bool silent = false)
     {
-        if (!IsConfigured) return null;
+        silent |= IsQuiet?.Invoke(chatId) == true;
+        var body = new Dictionary<string, object?> { ["chat_id"] = chatId, ["text"] = html, ["parse_mode"] = "HTML" };
+        if (silent) body["disable_notification"] = true;
+        if (replyMarkupJson is not null) body["reply_markup"] = System.Text.Json.JsonDocument.Parse(replyMarkupJson).RootElement;
+        var (result, gone) = await CallCheckedAsync("sendMessage", body, ct);
+        return result is not null ? SendResult.Ok : gone ? SendResult.Gone : SendResult.Failed;
+    }
+
+    public async Task<System.Text.Json.JsonElement?> CallAsync(string method, object body, CancellationToken ct) =>
+        (await CallCheckedAsync(method, body, ct)).Result;
+
+    private async Task<(System.Text.Json.JsonElement? Result, bool Gone)> CallCheckedAsync(string method, object body, CancellationToken ct)
+    {
+        if (!IsConfigured) return (null, false);
         try
         {
             var json = System.Text.Json.JsonSerializer.Serialize(body, new System.Text.Json.JsonSerializerOptions
@@ -396,15 +470,15 @@ public sealed class TelegramNotifier(HttpClient http, IOptions<AppOptions> optio
             if (!response.IsSuccessStatusCode)
             {
                 log.LogWarning("Telegram {Method} returned {Status}: {Body}", method, response.StatusCode, text);
-                return null;
+                return (null, IsGoneAnswer((int)response.StatusCode, text));
             }
             using var doc = System.Text.Json.JsonDocument.Parse(text);
-            return doc.RootElement.GetProperty("result").Clone();
+            return (doc.RootElement.GetProperty("result").Clone(), false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             log.LogWarning(ex, "Telegram {Method} failed", method);
-            return null;
+            return (null, false);
         }
     }
 

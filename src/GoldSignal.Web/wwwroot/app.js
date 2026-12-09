@@ -66,6 +66,7 @@ const T = {
     contract: "اندازهٔ قرارداد (اونس در ۱ لات)", fillFromSignal: "پر کردن از آخرین سیگنال",
     calcNote: "در بیشتر بروکرها ۱ لات طلا = ۱۰۰ اونس است، یعنی هر ۱ دالر حرکت = ۱۰۰ دالر برای ۱ لات. اندازهٔ قرارداد را با حساب پراپ خود چک کنید.",
     riskMoney: "مبلغ ریسک", lots: "حجم (لات)", slDistance: "فاصلهٔ حد ضرر",
+    minLotNote: "⚠️ کمترین حجم 0.01 لات است و اینجا {m}$ ریسک دارد ({p}٪ حساب)، بیشتر از ریسک تنظیم‌شده.",
     bullish: "صعودی ▲", bearish: "نزولی ▼", neutral: "خنثی",
     marketOpen: "بازار باز است", marketClosed: "بازار بسته است",
     telegramOn: "✅ تلگرام وصل است", telegramOff: "تلگرام تنظیم نشده (در appsettings.Local.json)",
@@ -161,6 +162,7 @@ const T = {
     contract: "Contract size (oz per lot)", fillFromSignal: "Fill from latest signal",
     calcNote: "At most brokers 1 lot of gold = 100 oz, so a $1 move = $100 per lot. Check the contract size with your prop firm.",
     riskMoney: "Risk amount", lots: "Size (lots)", slDistance: "Stop distance",
+    minLotNote: "⚠️ The smallest size is 0.01 lots and here it risks ${m} ({p}% of the account), more than your set risk.",
     bullish: "Bullish ▲", bearish: "Bearish ▼", neutral: "Neutral",
     marketOpen: "Market open", marketClosed: "Market closed",
     telegramOn: "✅ Telegram connected", telegramOff: "Telegram not set up (in appsettings.Local.json)",
@@ -240,6 +242,7 @@ document.querySelectorAll(".tab").forEach((b) => b.onclick = () => {
   if (activeTab === "risk") loadRisk();
   if (activeTab === "backtest") loadBacktest();
   if (activeTab === "sales") loadSales();
+  if (activeTab === "calc") loadRisk();
 });
 
 // ---------- Data ----------
@@ -418,7 +421,11 @@ function renderSessions() {
 }
 
 // ---------- Lot calculator ----------
-["c-balance", "c-risk", "c-entry", "c-sl", "c-contract"].forEach((id) => $(id).addEventListener("input", renderCalc));
+let calcTouched = false;
+["c-balance", "c-risk", "c-entry", "c-sl", "c-contract"].forEach((id) => $(id).addEventListener("input", () => {
+  if (id !== "c-entry" && id !== "c-sl") calcTouched = true;
+  renderCalc();
+}));
 $("c-fill").onclick = () => {
   const s = data.signals[0];
   if (!s) return;
@@ -435,7 +442,9 @@ function renderCalc() {
   $("c-result").innerHTML =
     `<div><small>${t("riskMoney")}</small><b class="ltr">$${money.toFixed(2)}</b></div>` +
     `<div><small>${t("slDistance")}</small><b class="ltr">$${dist.toFixed(2)}</b></div>` +
-    `<div><small>${t("lots")}</small><b class="ltr">${lots.toFixed(2)}</b></div>`;
+    `<div><small>${t("lots")}</small><b class="ltr">${Math.max(lots, 0.01).toFixed(2)}</b></div>` +
+    // Phase 165: below 0.01 lot it used to show 0.00; now the smallest lot and what it really risks.
+    (lots < 0.01 ? `<p class="warn-note">${fill(t("minLotNote"), { m: (dist * contract * 0.01).toFixed(2), p: (dist * contract * 0.01 / bal * 100).toFixed(2) })}</p>` : "");
 }
 
 // ---------- Chart ----------
@@ -650,6 +659,12 @@ async function loadRisk() {
   $("r-balance").value = r.balance; $("r-risk").value = r.riskPercent; $("r-daily").value = r.dailyLossPercent;
   $("r-max").value = r.maxDrawdownPercent; $("r-streak").value = r.maxLossesInRow; $("r-contract").value = r.contractSize;
   $("o-value").value = riskData.priceOffset;
+  // The lot calculator starts from your own account (not the 10,000 placeholder) until you type something there.
+  if (!calcTouched) {
+    $("c-balance").value = riskData.status ? riskData.status.equity : r.balance;
+    $("c-risk").value = r.riskPercent; $("c-contract").value = r.contractSize;
+    renderCalc();
+  }
   $("o-price").textContent = data.state && data.state.price != null ? price(data.state.price) : "—";
   renderRisk();
 }

@@ -42,6 +42,22 @@ public static class MarketClock
         };
     }
 
+    /// <summary>Crypto (BTC, ETH) trades all week, so gold's closed hours do not apply to it.</summary>
+    public static bool IsAlwaysOpen(string? symbol) =>
+        symbol is not null && (symbol.StartsWith("BTC", StringComparison.OrdinalIgnoreCase) || symbol.StartsWith("ETH", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>The London or New York killzone at this time by the clock alone, also when gold is closed (for crypto).</summary>
+    /// <summary>Phase 163: the hour (0-23) in New York.</summary>
+    public static int NyHour(DateTime utc) => TimeZoneInfo.ConvertTimeFromUtc(utc, NewYork).Hour;
+
+    public static string? KillzoneByClock(DateTime nowUtc)
+    {
+        var ny = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, NewYork).TimeOfDay;
+        foreach (var def in Sessions.Where(s => s.IsKillzone && s.Key != "kz_asia"))
+            if (ny >= def.Start && ny < def.End) return def.Key;
+        return null;
+    }
+
     public static MarketClockSnapshot Snapshot(DateTime nowUtc)
     {
         var windows = Sessions.Select(s => Occurrence(s, nowUtc)).OfType<SessionWindow>().ToList();

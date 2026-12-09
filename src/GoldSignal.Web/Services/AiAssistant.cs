@@ -158,7 +158,7 @@ public sealed class AiAssistant(IOptions<AppOptions> options, MarketState market
     {
         lock (_lock) if (_why.TryGetValue((s.Id, lang), out var cached)) return cached;
         var langName = lang switch { "en" => "English", "ps" => "Pashto", _ => "Dari (Afghan Persian)" };
-        var prompt = $"<signal>\n{SignalTexts.Market(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")} {s.OrderType}, entry {s.Entry}, stop {s.StopLoss}, " +
+        var prompt = $"<signal>\n{SignalTexts.DisplayMarket(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")} {s.OrderType}, entry {s.Entry}, stop {s.StopLoss}, " +
                      $"TP1 {s.Tp1}, TP2 {s.Tp2}, TP3 {s.Tp3}, score {s.Score}/100, reasons (codes of the SMC engine): {string.Join(", ", s.Reasons)}\n</signal>\n" +
                      $"<market_now>\n{MarketContext(DateTime.UtcNow)}\n</market_now>\n\n" +
                      $"Explain this signal to a beginner in {langName}: why the bot took it (what each reason means in simple words), " +
@@ -229,6 +229,11 @@ public sealed class AiAssistant(IOptions<AppOptions> options, MarketState market
     private async Task<string?> CallAsync(string system, List<BetaMessageParam> messages, Effort effort, bool webSearch, CancellationToken ct)
     {
         if (!Enabled) return null;
+        if (options.Value.AiDailyCap > 0 && UsageToday().Calls >= options.Value.AiDailyCap)
+        {
+            log.LogWarning("AI daily cap of {Cap} requests reached; no more AI answers until midnight UTC", options.Value.AiDailyCap);
+            return null;
+        }
         try
         {
             var p = new MessageCreateParams
@@ -243,6 +248,7 @@ public sealed class AiAssistant(IOptions<AppOptions> options, MarketState market
             };
             if (webSearch) p = p with { Tools = [new BetaWebSearchTool20260209 { MaxUses = 3 }] };
             var response = await Client.Beta.Messages.Create(p, ct);
+            CountUsage(response.Usage.InputTokens, response.Usage.OutputTokens);
             if (response.StopReason == "refusal")
             {
                 log.LogWarning("The AI declined a request");
@@ -259,6 +265,29 @@ public sealed class AiAssistant(IOptions<AppOptions> options, MarketState market
             log.LogWarning(ex, "AI request failed");
             return null;
         }
+    }
+
+    // ---------------------------------------------------------------- Phase 82: usage today (for the dashboard)
+
+    private DateTime _usageDay;
+    private int _calls;
+    private long _tokensIn, _tokensOut;
+
+    private void CountUsage(long tokensIn, long tokensOut)
+    {
+        lock (_lock)
+        {
+            if (_usageDay != DateTime.UtcNow.Date) { _usageDay = DateTime.UtcNow.Date; _calls = 0; _tokensIn = 0; _tokensOut = 0; }
+            _calls++;
+            _tokensIn += tokensIn;
+            _tokensOut += tokensOut;
+        }
+    }
+
+    /// <summary>AI requests and tokens since midnight UTC (counts restart with the bot).</summary>
+    public (int Calls, long TokensIn, long TokensOut) UsageToday()
+    {
+        lock (_lock) return _usageDay == DateTime.UtcNow.Date ? (_calls, _tokensIn, _tokensOut) : (0, 0, 0);
     }
 
     /// <summary>What the AI is told about the market right now (plain text).</summary>
@@ -279,7 +308,7 @@ public sealed class AiAssistant(IOptions<AppOptions> options, MarketState market
         var open = signals.GetOpen().Where(s => !s.IsDemo).ToList();
         if (open.Count == 0) sb.AppendLine("Open bot signals: none");
         foreach (var s in open)
-            sb.AppendLine($"Open bot signal #{s.Id}: {SignalTexts.Market(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")} entry {s.Entry:0.##} SL {s.StopLoss:0.##} TP1 {s.Tp1:0.##} TP2 {s.Tp2:0.##} TP3 {s.Tp3:0.##}, status {s.Status}, TP hit {s.TpHit}");
+            sb.AppendLine($"Open bot signal #{s.Id}: {SignalTexts.DisplayMarket(s)} {(s.Side == Side.Buy ? "BUY" : "SELL")} entry {s.Entry:0.##} SL {s.StopLoss:0.##} TP1 {s.Tp1:0.##} TP2 {s.Tp2:0.##} TP3 {s.Tp3:0.##}, status {s.Status}, TP hit {s.TpHit}");
         var recent = signals.GetRecent(10).Where(s => !s.IsDemo && s.Status == SignalStatus.Closed && s.ResultR is not null).Take(5).ToList();
         if (recent.Count > 0)
             sb.AppendLine("Last closed signals: " + string.Join(", ", recent.Select(s => $"#{s.Id} {s.ResultR!.Value.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R")));

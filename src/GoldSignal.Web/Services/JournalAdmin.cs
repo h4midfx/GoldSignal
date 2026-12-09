@@ -169,7 +169,7 @@ public sealed class JournalAdmin(SignalStore store, IOptions<AppOptions> options
     {
         var journal = s.Taken switch { true => "✅ گرفتم", false => "❌ نگرفتم", _ => "—" };
         var mine = s.MyResultR is { } r ? $" | بستن من {r.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R" : "";
-        return $"#{s.Id} {SignalTexts.Market(s)} {(s.Side == Side.Buy ? "خرید" : "فروش")} {s.Entry.ToString("F" + s.PriceDigits, CultureInfo.InvariantCulture)}" +
+        return $"#{s.Id} {SignalTexts.DisplayMarket(s)} {(s.Side == Side.Buy ? "خرید" : "فروش")} {s.Entry.ToString("F" + s.PriceDigits, CultureInfo.InvariantCulture)}" +
                $"{(s.IsDemo ? " (دمو)" : "")} — {journal}{mine}";
     }
 }

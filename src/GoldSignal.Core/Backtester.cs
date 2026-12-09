@@ -31,14 +31,20 @@ public sealed record BacktestResult(
 /// </summary>
 public static class Backtester
 {
+    /// <summary>Phase 165: candles the live bot looks back on (it loads 1500); the backtest uses the same so both see the same trend.</summary>
+    public const int LiveWindow = 1500;
+
     public static BacktestResult Run(
-        IReadOnlyList<Candle> m15, SignalSettings settings, int window = 400,
-        IProgress<double>? progress = null, CancellationToken ct = default)
+        IReadOnlyList<Candle> m15, SignalSettings settings, int window = LiveWindow,
+        IProgress<double>? progress = null, CancellationToken ct = default, string? symbol = null, int barMinutes = 15, int? maxOpen = null)
     {
+        var maxAtOnce = Math.Max(1, maxOpen ?? settings.MaxOpenPerMarket);
         var trades = new List<Signal>();
         var keys = new HashSet<string>();
-        Signal? open = null;
+        var open = new List<Signal>();
         var list = m15 as List<Candle> ?? m15.ToList();
+        // Short candle lists (e.g. the live 1500) would leave nothing to test with the long window: fall back to 400.
+        if (list.Count < window + 500) window = Math.Min(window, 400);
 
         for (var i = window; i < list.Count; i++)
         {
@@ -46,19 +52,16 @@ public static class Backtester
             if (i % 250 == 0) progress?.Report((double)(i - window) / Math.Max(1, list.Count - window));
 
             var slice = list.GetRange(i - window, window + 1);
-            if (open is not null)
-            {
-                SignalTracker.Update(open, slice);
-                if (!open.IsOpen) open = null;
-                else continue; // one trade at a time, like live
-            }
+            foreach (var o in open) SignalTracker.Update(o, slice);
+            open.RemoveAll(o => !o.IsOpen);
+            if (open.Count >= maxAtOnce) continue; // like live: at most MaxOpenPerMarket open at once
 
-            var now = slice[^1].TimeUtc.AddMinutes(15).AddSeconds(20);
-            var result = SignalEngine.Evaluate(slice, now, settings, null, isDemo: false);
+            var now = slice[^1].TimeUtc.AddMinutes(barMinutes).AddSeconds(20);
+            var result = SignalEngine.Evaluate(slice, now, settings, null, isDemo: false, symbol); // crypto: all week
             if (result.Signal is not { } s || !keys.Add(s.SetupKey)) continue;
             s.Id = trades.Count + 1;
             trades.Add(s);
-            open = s;
+            open.Add(s);
         }
         progress?.Report(1);
 

@@ -62,6 +62,33 @@ public sealed class UptimeService(SignalStore store, BotSettings settings, IOpti
         catch (IOException) { return null; }
     }
 
+    /// <summary>Phase 157: the file scripts/start-bot.ps1 touches every minute while it watches the bot.</summary>
+    public string WatchdogFile { get; init; } = Path.Combine("..", "..", "logs", "watchdog-alive.txt");
+    private bool _watchdogDown;
+
+    /// <summary>
+    /// Phase 157: one admin message when the watchdog stops touching its file (then a crash would not restart the
+    /// bot) and one when it is back. Nothing when the bot was started without the watchdog (no file at all).
+    /// </summary>
+    public string? WatchdogNotice(DateTime nowUtc)
+    {
+        if (!File.Exists(WatchdogFile)) return null;
+        var age = nowUtc - File.GetLastWriteTimeUtc(WatchdogFile);
+        if (age > TimeSpan.FromMinutes(5) && !_watchdogDown)
+        {
+            _watchdogDown = true;
+            return "⚠️ <b>نگهبان ربات (watchdog) کار نمی‌کند</b>\n" +
+                   $"از {(int)age.TotalMinutes} دقیقه پیش خبری از آن نیست. ربات الان کار می‌کند، ولی اگر بسته شود خودش دوباره روشن نمی‌شود.\n" +
+                   "روشن کردن: <code>powershell -ExecutionPolicy Bypass -File scripts\\start-bot.ps1</code>";
+        }
+        if (age <= TimeSpan.FromMinutes(5) && _watchdogDown)
+        {
+            _watchdogDown = false;
+            return "✅ نگهبان ربات (watchdog) دوباره کار می‌کند.";
+        }
+        return null;
+    }
+
     public void Beat(DateTime nowUtc)
     {
         try { File.WriteAllText(HeartbeatPath, nowUtc.ToString("O", CultureInfo.InvariantCulture)); }

@@ -51,7 +51,7 @@ public class Phase67Tests
         Assert.Null(MemberTools.ProgressNote(buy, 108));
         buy.TpHit = 2;
         Assert.Equal("tp3", MemberTools.ProgressNote(buy, 127.5));
-        var sell = new Signal { Id = 2, Side = Side.Sell, Status = SignalStatus.Active, Entry = 100, Tp1 = 90, Tp2 = 80, Tp3 = 70 };
+        var sell = new Signal { Id = 2, Side = Side.Sell, Status = SignalStatus.Active, Entry = 100, StopLoss = 110, Tp1 = 90, Tp2 = 80, Tp3 = 70 };
         Assert.Equal("tp1", MemberTools.ProgressNote(sell, 92));
         Assert.Null(MemberTools.ProgressNote(sell, 103));
         sell.Status = SignalStatus.Pending;

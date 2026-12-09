@@ -22,7 +22,8 @@ builder.Services.AddHttpClient("news", c =>
     c.Timeout = TimeSpan.FromSeconds(30);
     c.DefaultRequestHeaders.UserAgent.ParseAdd("GoldSignal/1.0");
 });
-builder.Services.AddHttpClient("telegram", c => c.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddTransient<ConnectRetryHandler>();
+builder.Services.AddHttpClient("telegram", c => c.Timeout = TimeSpan.FromSeconds(20)).AddHttpMessageHandler<ConnectRetryHandler>(); // Phase 116
 
 static HttpClient Client(IServiceProvider sp, string name) => sp.GetRequiredService<IHttpClientFactory>().CreateClient(name);
 
@@ -32,9 +33,12 @@ builder.Services.AddSingleton(sp => new FallbackCandleProvider(
     new YahooProvider(Client(sp, "prices")),
     sp.GetRequiredService<IOptions<AppOptions>>().Value.DataFolder, sp.GetRequiredService<ILogger<FallbackCandleProvider>>()));
 // The broker price offset wraps the real source.
+// BTC/ETH come from Bybit (BTCUSDT / ETHUSDT perpetual), the normal source being the fallback.
 builder.Services.AddSingleton<ICandleProvider>(sp => new OffsetCandleProvider(
     useRealData ? sp.GetRequiredService<FallbackCandleProvider>() : new DemoCandleProvider(),
-    sp.GetRequiredService<BotSettings>()));
+    sp.GetRequiredService<BotSettings>(),
+    useRealData ? new BybitProvider(Client(sp, "prices")) : null,
+    sp.GetRequiredService<ILogger<OffsetCandleProvider>>()));
 
 builder.Services.AddSingleton(sp => new NewsService(
     Client(sp, "news"), sp.GetRequiredService<IOptions<AppOptions>>(), sp.GetRequiredService<ILogger<NewsService>>()));
@@ -68,13 +72,19 @@ builder.Services.AddSingleton<AutoTrader>();
 builder.Services.AddSingleton<AutoTradeBot>();
 builder.Services.AddSingleton<PropBot>();
 builder.Services.AddSingleton<MyPage>();
+builder.Services.AddSingleton<QuickSignalService>();
 builder.Services.AddSingleton<ChartService>();
 builder.Services.AddSingleton<SignalWorker>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<SignalWorker>());
-builder.Services.AddHttpClient("telegram-poll", c => c.Timeout = TimeSpan.FromSeconds(90));
+builder.Services.AddHttpClient("telegram-poll", c => c.Timeout = TimeSpan.FromSeconds(90)).AddHttpMessageHandler<ConnectRetryHandler>();
 builder.Services.AddHostedService<TelegramBot>();
 
 var app = builder.Build();
+// Phase 77: messages to users in their quiet hours arrive without sound.
+{
+    var subscriberBot = app.Services.GetRequiredService<SubscriberBot>();
+    app.Services.GetRequiredService<TelegramNotifier>().IsQuiet = subscriberBot.IsQuietNow;
+}
 
 if (!useRealData)
     app.Logger.LogWarning("DEMO MODE: prices are made up. Set GoldSignal:DataProvider=TwelveData and an API key for real prices.");
@@ -86,7 +96,11 @@ app.UseForwardedHeaders(new ForwardedHeadersOptions
 });
 app.UseWebLogin();
 app.UseDefaultFiles();
-app.UseStaticFiles();
+// Phase 165: always re-check page files (cheap, via ETag) so an update shows at once instead of an old cached app.js.
+app.UseStaticFiles(new StaticFileOptions
+{
+    OnPrepareResponse = ctx => ctx.Context.Response.Headers.CacheControl = "no-cache"
+});
 
 var api = app.MapGroup("/api");
 
@@ -271,7 +285,7 @@ api.MapGet("/sessions", () => MarketClock.Snapshot(DateTime.UtcNow));
 app.MapGet("/status", () => Results.Redirect("/status.html"));
 // Phase 62: the admin dashboard (not a public path: the web password protects it once online).
 app.MapGet("/admin", (MarketState state, SignalStore store, ReportService reports, ShadowService shadow, SubscriberStore subs, SupportDesk support,
-    BotSettings settings, IOptions<AppOptions> o) =>
+    BotSettings settings, AiAssistant ai, IOptions<AppOptions> o) =>
 {
     var now = DateTime.UtcNow;
     var adminId = long.TryParse(o.Value.TelegramChatId, out var id) ? id : 0;
@@ -283,6 +297,9 @@ app.MapGet("/admin", (MarketState state, SignalStore store, ReportService report
         SalesReport.Count(payments, users, now.AddDays(-7), now), payments.Count(p => p.Status == "pending"), support.OpenTickets().Count,
         BotSettings.StrategyKeys.Keys.Select(k => (k, BotSettings.Read(signals, k).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture))).ToList(),
         settings.LiveCrypto, settings.BotZone.Label);
+    var usage = ai.UsageToday();
+    var (up, down) = MemberTools.Ratings(store.GetRecent(200), now.AddDays(-30));
+    data = data with { AiOn = ai.Enabled, AiCalls = usage.Calls, AiTokens = usage.TokensIn + usage.TokensOut, ThumbsUp = up, ThumbsDown = down };
     return Results.Content(AdminDashboard.Html(data), "text/html; charset=utf-8");
 });
 // The admin's user table (not a public path, so the web password protects it once online).
@@ -301,6 +318,8 @@ app.MapGet("/admin/users.csv", (SubscriberStore subs, IOptions<AppOptions> o) =>
     var adminId = long.TryParse(o.Value.TelegramChatId, out var id) ? id : 0;
     return CsvFile(AdminDashboard.UsersCsv(subs.All().Where(u => u.ChatId != adminId), DateTime.UtcNow), $"users-{DateTime.UtcNow:yyyy-MM-dd}.csv");
 });
+app.MapGet("/admin/signals.csv", (SignalStore store, SubscriberStore subs) =>
+    CsvFile(AdminDashboard.SignalsCsv(store.GetAll(), subs.All().ToList()), $"signals-{DateTime.UtcNow:yyyy-MM-dd}.csv"));
 app.MapGet("/admin/payments.csv", (SubscriberStore subs) =>
     CsvFile(AdminDashboard.PaymentsCsv(subs.Payments(), subs.All()), $"payments-{DateTime.UtcNow:yyyy-MM-dd}.csv"));
 // A subscriber's private page (the long random key is the only access check; same answer for wrong and blocked keys).
@@ -344,7 +363,7 @@ api.MapGet("/public/status", async (UptimeService uptime, ReportService reports,
         curve = reports.PublicCurve().Select(p => new { timeUtc = p.TimeUtc, totalR = p.TotalR }),
         finished = real.Where(s => !s.IsOpen).OrderByDescending(s => s.Id).Take(30).Select(s => new
         {
-            s.Id, market = SignalTexts.Market(s), side = s.Side.ToString(), s.CreatedUtc, s.ClosedUtc, status = s.Status.ToString(),
+            s.Id, market = SignalTexts.DisplayMarket(s), side = s.Side.ToString(), s.CreatedUtc, s.ClosedUtc, status = s.Status.ToString(),
             s.ResultR, s.Entry, s.StopLoss, s.Tp1, s.Tp2, s.Tp3, s.PriceDigits,
         }),
     };

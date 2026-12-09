@@ -93,11 +93,37 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
                 sb.AppendLine($"🏆 بهترین: #{best.Id} {best.TradeR!.Value.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R | 📉 بدترین: #{worst.Id} {worst.TradeR!.Value.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R");
             }
         }
+        // Phase 158: each market on its own (gold, BTC…), this week and the last 30 days
+        if (MarketLines(counted) is { Length: > 0 } weekMarkets) sb.Append("\n📊 <b>هر بازار — این هفته</b>\n").Append(weekMarkets);
+        var month = store.GetAll().Where(s => !s.IsDemo && s.CreatedUtc >= nowUtc.AddDays(-30) && s.IsDoneForTrader && RiskRules.Counts(s)).ToList();
+        if (MarketLines(month) is { Length: > 0 } monthMarkets) sb.Append("\n📆 <b>هر بازار — ۳۰ روز گذشته</b>\n").Append(monthMarkets);
         var r = Risk(nowUtc);
-        sb.AppendLine($"💰 حساب: <b>{M(r.Equity)}</b> (کل: {Signed(r.TotalPnl)})\n");
+        sb.AppendLine($"\n💰 حساب: <b>{M(r.Equity)}</b> (کل: {Signed(r.TotalPnl)})\n");
         sb.Append(ScoreText());
         return sb.ToString();
     }
+
+    /// <summary>
+    /// Phase 158: one line per market — trades, win rate, total R, best and worst. Empty when there is only gold
+    /// (the totals above already say it all).
+    /// </summary>
+    public static string MarketLines(IReadOnlyList<Signal> counted)
+    {
+        var groups = counted.GroupBy(SignalTexts.DisplayMarket).OrderBy(g => g.Key == "XAUUSD" ? 0 : 1).ThenBy(g => g.Key).ToList();
+        if (groups.Count == 0 || groups.All(g => g.Key == "XAUUSD")) return "";
+        var sb = new StringBuilder();
+        foreach (var g in groups)
+        {
+            var list = g.ToList();
+            var wins = list.Count(s => s.TradeR > 0);
+            var sum = list.Sum(s => s.TradeR!.Value);
+            sb.AppendLine($"{(g.Key == "XAUUSD" ? "🟡" : "🪙")} {g.Key}: {list.Count} معامله، برد {100 * wins / list.Count}٪، " +
+                          $"<b>{R(sum)}</b> (بهترین {R(list.Max(s => s.TradeR!.Value))}، بدترین {R(list.Min(s => s.TradeR!.Value))})");
+        }
+        return sb.ToString();
+    }
+
+    private static string R(double r) => r.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture) + "R";
 
     /// <summary>Phase 34: the week's best finished winning signal (last 7 days), or null.</summary>
     public static Signal? BestOfWeek(IEnumerable<Signal> all, DateTime weekStartUtc) =>
@@ -180,7 +206,7 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
     {
         static string P(double x) => x.ToString("0.##", CultureInfo.InvariantCulture);
         var tp = s.TpHit >= 3 ? "TP3" : s.TpHit == 2 ? "TP2" : s.TpHit == 1 ? "TP1" : "";
-        return $"🏆 بهترین سیگنال این هفته — #{s.Id} {SignalTexts.Market(s)} {(s.Side == Side.Buy ? "خرید" : "فروش")}\n" +
+        return $"🏆 بهترین سیگنال این هفته — #{s.Id} {SignalTexts.DisplayMarket(s)} {(s.Side == Side.Buy ? "خرید" : "فروش")}\n" +
                $"ورود {P(s.Entry)} | حد ضرر {P(s.StopLoss)}{(tp.Length > 0 ? $" | {tp} رسید ✅" : "")}\n" +
                $"نتیجه: +{P(s.ResultR!.Value)}R (با ریسک ۱٪ ≈ +{P(s.ResultR.Value)}٪ روی حساب)\n" +
                "همهٔ سیگنال‌ها، برد و باخت، در گزارش هفته شمرده شده‌اند." +
@@ -206,7 +232,7 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
                 SignalStatus.Pending or SignalStatus.Active => "⏳ هنوز باز",
                 _ => "⚪ فعال نشد",
             };
-            sb.AppendLine($"#{s.Id} {SignalTexts.Market(s)} {side} — {result}");
+            sb.AppendLine($"#{s.Id} {SignalTexts.DisplayMarket(s)} {side} — {result}");
         }
         var closed = week.Where(s => s.Status == SignalStatus.Closed && s.ResultR is not null).ToList();
         if (closed.Count > 0)
@@ -444,12 +470,39 @@ public sealed class ReportService(SignalStore store, BotSettings settings, NewsS
             foreach (var m in b.Months)
                 sb.AppendLine($"{(m.R >= 0 ? "🟢" : "🔴")} {m.Month}: {m.Trades} معامله، {m.R.ToString("+0.##;-0.##;0", CultureInfo.InvariantCulture)}R");
         }
+        if (Health(b) is { Length: > 0 } health) sb.Append('\n').AppendLine(health);
         if (backtest.FinishedUtc is { } f) sb.AppendLine($"\nاجرا شده: {settings.Date(f)} {settings.Time(f)}");
         sb.AppendLine("💸 هزینهٔ اسپرد و کمیسیون کم شده است.");
         sb.AppendLine("⚠️ نتیجهٔ گذشته تضمین آینده نیست. توقف خبری در بک‌تست حساب نشده.");
         sb.Append("دوباره اجرا: <code>/backtest run</code>");
         return sb.ToString();
     }
+
+    /// <summary>
+    /// Phase 162: is the strategy still working? The last 3 months of the backtest next to the whole run.
+    /// Empty when there are too few months.
+    /// </summary>
+    public static string Health(BacktestResult b, int recentMonths = 3)
+    {
+        if (b.Months.Count < recentMonths + 2 || b.Closed == 0) return "";
+        var recent = b.Months.TakeLast(recentMonths).ToList();
+        var trades = recent.Sum(m => m.Trades);
+        var r = recent.Sum(m => m.R);
+        var perMonth = b.TotalR / b.Months.Count;
+        var inv = CultureInfo.InvariantCulture;
+        var line = $"🩺 <b>سلامت استراتژی</b> (۳ ماه آخر): {trades} معامله، {r.ToString("+0.##;-0.##;0", inv)}R " +
+                   $"(میانگین هر ماه در کل: {perMonth.ToString("+0.##;-0.##;0", inv)}R)\n";
+        return line + (r < 0
+            ? "⚠️ استراتژی در ماه‌های اخیر ضرر داده. با ریسک کمتر کار کنید و تنظیمات را بررسی کنید."
+            : trades == 0
+                ? "😐 در ۳ ماه آخر معامله‌ای نبوده؛ بازار با شرایط استراتژی جور نبوده."
+                : r < perMonth * recentMonths / 2
+                    ? "🟡 هنوز سود می‌دهد ولی ضعیف‌تر از همیشه."
+                    : "✅ استراتژی هنوز خوب کار می‌کند.");
+    }
+
+    /// <summary>Phase 162: re-runs the backtest once a week so the health line stays fresh; the result is sent when done.</summary>
+    public bool StartWeeklyBacktest() => backtest.Start();
 
     private static string Bar(double used, double limit)
     {

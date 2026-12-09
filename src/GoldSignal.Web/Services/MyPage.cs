@@ -108,7 +108,7 @@ public sealed class MyPage(SubscriberStore subs, SignalStore signals, AutoTradeS
                 SignalStatus.Expired => T("⌛ باز نشد", "⌛ never opened"),
                 _ => T("لغو شد", "cancelled"),
             };
-            sb.Append($"<tr><td>{s.Id}</td><td>{settings.Date(s.CreatedUtc)}</td><td>{H(Market(s))}</td><td>{(s.Side == Side.Buy ? T("خرید", "Buy") : T("فروش", "Sell"))}</td>")
+            sb.Append($"<tr><td>{s.Id}</td><td>{settings.Date(s.CreatedUtc)}</td><td>{H(DisplayMarket(s))}</td><td>{(s.Side == Side.Buy ? T("خرید", "Buy") : T("فروش", "Sell"))}</td>")
               .Append($"<td>{s.Entry.ToString("F" + s.PriceDigits, CultureInfo.InvariantCulture)}</td><td>{result}</td></tr>");
         }
         if (mine.Count == 0) sb.Append($"<tr><td colspan=\"6\" class=\"m\">{T("هنوز سیگنالی نگرفته‌اید.", "No signals yet.")}</td></tr>");

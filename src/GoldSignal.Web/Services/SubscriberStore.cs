@@ -78,6 +78,8 @@ public sealed class SalesSettings
     public string AutoTrade { get; set; } = "off";
     /// <summary>Give the signal back to users who paid for it when its limit order never fills (expired / cancelled).</summary>
     public bool RefundUntriggered { get; set; } = true;
+    /// <summary>Phase 131: a signal paid from the balance counts only when it reaches TP1; otherwise it is given back.</summary>
+    public bool PayOnlyOnTp { get; set; } = true;
     /// <summary>3 days after a user's signals run out, show what the bot did since (only when it made money).</summary>
     public bool WinBack { get; set; } = true;
     /// <summary>Phase 33: one-time discount (percent, 0 = off) for users about to leave, valid for <see cref="WinBackDiscountHours"/>.</summary>
@@ -105,6 +107,8 @@ public sealed class SalesSettings
     public int AiDailyVip { get; set; } = 20;
     /// <summary>Phase 65: the AI's pre-news analysis note for members (silent, with a button).</summary>
     public bool AiNews { get; set; } = true;
+    /// <summary>Phase 96: a thank-you gift (1 signal, or 1 VIP day) after 30, 100 and 365 days with the bot.</summary>
+    public bool Loyalty { get; set; } = true;
     /// <summary>A short market summary every weekday morning for VIP members.</summary>
     public bool VipDaily { get; set; } = true;
     /// <summary>Most subscriber accounts connected at once (each costs a MetaApi fee).</summary>
@@ -142,6 +146,10 @@ public sealed class Subscriber
     /// <summary>The user blocked the bot (Telegram refused to deliver).</summary>
     public bool Gone { get; set; }
     public int SignalsReceived { get; set; }
+    /// <summary>Phase 137: signals given back so far (not filled, or no TP1).</summary>
+    public int SignalsRefunded { get; set; }
+    /// <summary>Phase 144: the last update note version this member really received.</summary>
+    public string? LastUpdateNote { get; set; }
     public int StarsPaid { get; set; }
     public double UsdPaid { get; set; }
     /// <summary>The last time the user got the "out of signals" message, so it is not repeated for every signal.</summary>
@@ -201,6 +209,37 @@ public sealed class Subscriber
     public string? LossStopNoticeFor { get; set; }
     /// <summary>Phase 65: no "AI news analysis ready" notes.</summary>
     public bool AiNewsOff { get; set; }
+    /// <summary>Phase 77: quiet hours in the user's own time (messages arrive without sound). Null = off.</summary>
+    public int? QuietFrom { get; set; }
+    public int? QuietTo { get; set; }
+    /// <summary>Phase 78: no "close to TP1 / TP3" reminders.</summary>
+    public bool ProgressOff { get; set; }
+    /// <summary>Phase 79: no chart picture with new signals.</summary>
+    public bool PhotoOff { get; set; }
+    /// <summary>Phase 83: no Sunday "your week" report; the last week it was sent for.</summary>
+    public bool WeeklyOff { get; set; }
+    public string? LastWeeklyFor { get; set; }
+    /// <summary>Phase 84: only signals with at least this score (0 = all).</summary>
+    public int MinScore { get; set; }
+    /// <summary>Phase 85: no new signals in the hour before and after big USD news.</summary>
+    public bool NewsSkip { get; set; }
+    /// <summary>Phase 86: at most this many new signals a day (0 = no limit).</summary>
+    public int MaxPerDay { get; set; }
+    /// <summary>Phase 102: "buy", "sell" or null (both).</summary>
+    public string? OnlySide { get; set; }
+    /// <summary>Phase 103: "market", "limit" or null (both).</summary>
+    public string? OnlyOrder { get; set; }
+    /// <summary>Phase 106: the last month ("yyyy-MM") the monthly report was sent for.</summary>
+    public string? LastMonthlyFor { get; set; }
+    /// <summary>Phase 110: a note 15 minutes before London opens (off unless the user turns it on).</summary>
+    public bool SessionPing { get; set; }
+    /// <summary>Phase 121: the member's own monthly target in R (0 = off).</summary>
+    public int MonthlyGoalR { get; set; }
+    /// <summary>Phase 126: "yyyy-MM" of the month the "goal reached" note was sent.</summary>
+    public string? LastGoalFor { get; set; }
+    public string? LastSessionPingFor { get; set; }
+    /// <summary>Phase 96: the last loyalty milestone (days) the user was thanked for.</summary>
+    public int LoyaltyDays { get; set; }
 
     public bool IsVip(DateTime nowUtc) => Unlimited || VipUntilUtc > nowUtc;
     /// <summary>The discount in percent that applies right now (0 = none).</summary>
@@ -302,6 +341,7 @@ public sealed class SubscriberStore
                 if (_data.Subscribers.FirstOrDefault(x => x.ChatId == id) is { } s)
                 {
                     s.Credits++;
+                    s.SignalsRefunded++;
                     done.Add(id);
                 }
             if (done.Count > 0) Save();
